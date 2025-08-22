@@ -40,6 +40,12 @@ build:
 run: build
 	@${QEMU} ${QEMU_ARGS}
 
+gdb-server: build
+	${QEMU} ${QEMU_ARGS} -s -S
+
+gdb-client:
+	@riscv64-unknown-elf-gdb -ex 'file $(KERNEL_ELF)' -ex 'set arch riscv:rv64' -ex 'target remote localhost:1234'
+
 clean:
 	@cargo clean
  

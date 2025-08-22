@@ -1,2 +1,3 @@
-# 不要vscode配置
-.vscode/
+/.vscode
+/os/target
+/practices

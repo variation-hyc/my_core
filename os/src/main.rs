@@ -1,6 +1,9 @@
 #![no_main]
 #![no_std]
+#![allow(unused)]
 use core::{arch::global_asm};
+use log::*;
+//use crate::sbi::sleep;
 
 
 //#[macro_use]
@@ -9,14 +12,33 @@ use core::{arch::global_asm};
 mod console;
 mod lang_items;
 mod sbi;
-
+mod logging;
 
 global_asm!(include_str!("entry.asm"));
 
 #[unsafe(no_mangle)]
 pub fn rust_main()-> ! {
+    unsafe extern "C" {
+        safe fn stext(); // begin addr of text segment
+        safe fn etext(); // end addr of text segment
+        safe fn srodata(); // start addr of Read-Only data segment
+        safe fn erodata(); // end addr of Read-Only data ssegment
+        safe fn sdata(); // start addr of data segment
+        safe fn edata(); // end addr of data segment
+        safe fn sbss(); // start addr of BSS segment
+        safe fn ebss(); // end addr of BSS segment
+        safe fn boot_stack_lower_bound(); // stack lower bound
+        safe fn boot_stack_top(); // stack top
+    }
     clear_bss();
+    logging::init();
     println!("Hellow world!");
+    error!("This is error!");
+    warn!("This is warn!");
+    info!(".text [{:#x}, {:#x})", stext as usize, etext as usize);
+    debug!(".data [{:#x}, {:#x})", sdata as usize, edata as usize);
+    trace!(".bss [{:#x}, {:#x})", sbss as usize, ebss as usize);
+    //sleep(10000);
     panic!("Shutdown machine!");
 }
 
