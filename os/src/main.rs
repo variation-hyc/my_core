@@ -13,8 +13,13 @@ mod console;
 mod lang_items;
 mod sbi;
 mod logging;
+mod batch;
+mod sync;
+mod trap;
+mod syscall;
 
 global_asm!(include_str!("entry.asm"));
+global_asm!(include_str!("link_app.S"));
 
 #[unsafe(no_mangle)]
 pub fn rust_main()-> ! {
@@ -39,7 +44,9 @@ pub fn rust_main()-> ! {
     debug!(".data [{:#x}, {:#x})", sdata as usize, edata as usize);
     trace!(".bss [{:#x}, {:#x})", sbss as usize, ebss as usize);
     //sleep(10000);
-    panic!("Shutdown machine!");
+    trap::init();// set entry of trap handler code.
+    batch::init();// print app info
+    batch::run_next_app();// start to run apps.
 }
 
 fn clear_bss() {
