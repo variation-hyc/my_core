@@ -1,5 +1,6 @@
 use core::panic::PanicInfo;
 use crate::{println, sbi::shutdown};
+use crate::backtrace;
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
@@ -13,5 +14,6 @@ fn panic(info: &PanicInfo) -> ! {
     } else {
         println!("Panicked at {}", info.message());
     }
+    //backtrace::print_call_stack();
     shutdown(true)
 }

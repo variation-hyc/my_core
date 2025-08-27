@@ -1,10 +1,12 @@
 #![feature(linkage)]
 #![no_std]
 
+#[macro_use]
 pub mod console;
 mod syscall;
 mod lang_items;
 use syscall::*;
+pub use console::{STDIN, STDOUT};
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.entry")]
