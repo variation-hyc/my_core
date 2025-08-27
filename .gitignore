@@ -1,4 +1,12 @@
-/.vscode
-/os/target
-/user/target
-/practices
+.idea
+**/Cargo.lock
+**/target/
+
+.vscode
+os/target/*
+user/target/*
+practices
+os/src/link_app.S
+os/Cargo.lock
+user/Cargo.lock
+user/src/bin/.DS_Store

@@ -12,7 +12,7 @@ const MAX_APP_NUM:usize = 16;
 const APP_BASE_ADDRESS:usize = 0x80400000;
 const APP_SIZE_LIMIT:usize = 0x20000;
 //stack
-const USER_STACK_SIZE: usize = 4096 * 2;
+pub const USER_STACK_SIZE: usize = 4096 ;
 const KERNEL_STACK_SIZE: usize = 4096 * 2;
 
 #[repr(align(4096))]
@@ -48,7 +48,7 @@ static KERNEL_STACK: KernelStack = KernelStack { data: [0; KERNEL_STACK_SIZE] };
 static USER_STACK: UserStack = UserStack { data: [0; USER_STACK_SIZE] };
 
 
-struct AppManager{
+pub struct AppManager{
     num_app: usize,
     cur_app: usize,
     app_start: [usize; MAX_APP_NUM + 1],
@@ -71,7 +71,7 @@ impl AppManager {
                 self.app_start[app_id] as *const u8,
                 self.app_start[app_id + 1] - self.app_start[app_id],
             );
-            info!("App id : {},  Source: {:#x} to {:#x}", app_id ,self.app_start[app_id], self.app_start[app_id + 1]);
+            //info!("App id : {},  Source: {:#x} to {:#x}", app_id ,self.app_start[app_id], self.app_start[app_id + 1]);
             let app_dst = core::slice::from_raw_parts_mut(
                 APP_BASE_ADDRESS as *mut u8,
                 app_src.len()
@@ -100,7 +100,7 @@ impl AppManager {
 
 // create an instance of AppManager and initialize it.
 lazy_static!{
-    static ref APP_MANAGER: UPSafeCell<AppManager> = unsafe {UPSafeCell::new({//get app location from link_app.S 
+    pub static ref APP_MANAGER: UPSafeCell<AppManager> = unsafe {UPSafeCell::new({//get app location from link_app.S 
         unsafe extern "C" {fn _num_app();}
         let num_app_ptr = _num_app as usize as *const usize;
         let num_app = num_app_ptr.read_volatile(); 
@@ -116,6 +116,21 @@ lazy_static!{
         }
     }
     )};
+}
+
+pub fn get_app_load_range() -> (usize, usize){
+    let ref_manager = APP_MANAGER.exclusive_access();
+    let app_num = ref_manager.get_current_app();
+    let app_size = ref_manager.app_start[app_num] - ref_manager.app_start[app_num - 1];
+    (APP_BASE_ADDRESS, APP_BASE_ADDRESS + app_size)
+}
+
+pub fn get_user_stack_range() -> (usize, usize){
+    (USER_STACK.get_sp() - USER_STACK_SIZE, USER_STACK.get_sp())
+}
+
+pub fn get_app_legal_area() -> ((usize, usize),(usize, usize)){
+    (get_app_load_range(), get_user_stack_range())
 }
 
 pub fn init(){

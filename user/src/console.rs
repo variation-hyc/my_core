@@ -1,6 +1,8 @@
-use super::write;
+use super::{write};
 use core::fmt::{self, Write};
-const STDOUT: usize = 1;
+
+pub const STDIN: usize = 0;
+pub const STDOUT: usize = 1;
 
 struct Stdout;
 impl Write for Stdout {
