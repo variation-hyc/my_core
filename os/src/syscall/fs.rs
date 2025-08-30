@@ -4,10 +4,10 @@ use log::{debug, error};
 
 use crate::syscall::process::sys_exit;
 use crate::{print, println};
-use crate::batch::{get_app_legal_area};
 const FD_STDOUT: usize = 1;
 
 pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
+    /*
     let legal_area = get_app_legal_area();
     let (load_base, load_top) = legal_area.0;
     let (stack_base, stack_top) = legal_area.1;
@@ -19,6 +19,7 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
         error!("Out of user's legal space!");
         return -1;
     }    
+     */
     match fd {
         FD_STDOUT => {
             let slice = unsafe { core::slice::from_raw_parts(buf, len) };

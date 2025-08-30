@@ -13,7 +13,9 @@ mod console;
 mod lang_items;
 mod sbi;
 mod logging;
-mod batch;
+mod loader;
+mod task;
+mod config;
 mod sync;
 mod trap;
 mod syscall;
@@ -21,6 +23,16 @@ mod backtrace;
 
 global_asm!(include_str!("entry.asm"));
 global_asm!(include_str!("link_app.S"));
+
+fn clear_bss() {
+    unsafe extern "C" {
+       safe fn sbss();
+       safe fn ebss();
+    }
+    (sbss as usize..ebss as usize).for_each(|a| {
+        unsafe {(a as *mut u8).write_volatile(0);}
+    });
+}
 
 #[unsafe(no_mangle)]
 pub fn rust_main()-> ! {
@@ -38,24 +50,17 @@ pub fn rust_main()-> ! {
     }
     clear_bss();
     logging::init();
+    /*
     println!("Hellow world!");
     error!("This is error!");
     warn!("This is warn!");
     info!(".text [{:#x}, {:#x})", stext as usize, etext as usize);
     debug!(".data [{:#x}, {:#x})", sdata as usize, edata as usize);
     trace!(".bss [{:#x}, {:#x})", sbss as usize, ebss as usize);
+     */
     //sleep(10000);
     trap::init();// set entry of trap handler code.
-    batch::init();// print app info
-    batch::run_next_app();// start to run apps.
-}
-
-fn clear_bss() {
-    unsafe extern "C" {
-       safe fn sbss();
-       safe fn ebss();
-    }
-    (sbss as usize..ebss as usize).for_each(|a| {
-        unsafe {(a as *mut u8).write_volatile(0);}
-    });
+    loader::load_apps();
+    task::run_first_task();
+    panic!("Unreachable in rust_main!");
 }
