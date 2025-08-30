@@ -1,13 +1,13 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
+use riscv::register::time;
+use sbi_rt::{self};
 
 pub fn console_putchar(c:usize){
     #[allow(deprecated)]
     sbi_rt::legacy::console_putchar(c);
 }
 //----- sleep function -------
-use riscv::register::time;
-use sbi_rt::{self};
 const TIMEBASE_FREQUENCY: u64 = 10_000_000;
 //#[inline(never)]
 pub fn sleep(ms:u64) {
@@ -18,6 +18,10 @@ pub fn sleep(ms:u64) {
     unsafe {
         riscv::asm::wfi();
     }
+}
+
+pub fn set_timer(timer:usize){//set value of mtimecmp, if mtime is bigger than mtimecmp, trigger timer interrupt
+    sbi_rt::set_timer(timer as u64);
 }
 
 pub fn shutdown(failure: bool) -> ! {

@@ -1,8 +1,10 @@
 #![no_std]
 pub mod context;
 use core::arch::global_asm;
-use riscv::register::{stvec, utvec::TrapMode, scause, stval, scause::Trap, scause::Exception};
+use riscv::register::{stvec, utvec::TrapMode, scause ,scause::*, stval, sie};
 use context::TrapContext;
+use crate::task::suspend_current_and_run_next;
+use crate::timer::set_next_trigger;
 use crate::{println};
 use crate::syscall::syscall;
 
@@ -15,6 +17,12 @@ pub fn init() {
     }
 
 } 
+
+pub fn enable_timer_interrupt() {
+    unsafe {
+        sie::set_stimer();
+    }
+}
 
 #[unsafe(no_mangle)]
 pub fn trap_handler(cx: &mut TrapContext) -> &mut TrapContext {
@@ -35,6 +43,10 @@ pub fn trap_handler(cx: &mut TrapContext) -> &mut TrapContext {
             println!("[kernel] IllegalInstruction in application, kernel killed it.");
             panic!("[kernel] Cannot continue!");
             //run_next_app();
+        }
+        Trap::Interrupt(Interrupt::SupervisorTimer) => {
+            set_next_trigger();
+            suspend_current_and_run_next();
         }
         _ => {
             panic!("Unsupported trap {:?}, stval = {:#x}!", scause.cause(), stval);

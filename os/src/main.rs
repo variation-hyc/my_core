@@ -20,6 +20,7 @@ mod sync;
 mod trap;
 mod syscall;
 mod backtrace;
+mod timer;
 
 global_asm!(include_str!("entry.asm"));
 global_asm!(include_str!("link_app.S"));
@@ -61,6 +62,8 @@ pub fn rust_main()-> ! {
     //sleep(10000);
     trap::init();// set entry of trap handler code.
     loader::load_apps();
+    trap::enable_timer_interrupt();
+    timer::set_next_trigger();
     task::run_first_task();
     panic!("Unreachable in rust_main!");
 }
