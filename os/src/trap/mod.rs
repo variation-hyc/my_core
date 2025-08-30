@@ -3,7 +3,7 @@ pub mod context;
 use core::arch::global_asm;
 use riscv::register::{stvec, utvec::TrapMode, scause ,scause::*, stval, sie};
 use context::TrapContext;
-use crate::task::suspend_current_and_run_next;
+use crate::task::{suspend_current_and_run_next, kernel_time_start, kernel_time_end};
 use crate::timer::set_next_trigger;
 use crate::{println};
 use crate::syscall::syscall;
@@ -26,6 +26,7 @@ pub fn enable_timer_interrupt() {
 
 #[unsafe(no_mangle)]
 pub fn trap_handler(cx: &mut TrapContext) -> &mut TrapContext {
+    kernel_time_start();
     let scause = scause::read();
     let stval = stval::read();
     match scause.cause() {
@@ -51,7 +52,8 @@ pub fn trap_handler(cx: &mut TrapContext) -> &mut TrapContext {
         _ => {
             panic!("Unsupported trap {:?}, stval = {:#x}!", scause.cause(), stval);
         }
-    }
+    }   
+    kernel_time_end();     
     cx
 }
 

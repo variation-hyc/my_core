@@ -1,13 +1,18 @@
+#![no_std]
 pub mod context;
 pub mod switch;
 pub mod tasks;
 
 
+use core::{task, time};
+
 use lazy_static::lazy_static;
 use crate::sync::up::UPSafeCell;
-use crate::config::*;
+use crate::{config::*, println};
 use crate::loader::{get_num_app, init_app_cx};
 use crate::task::switch::__switch;
+use crate::timer::{get_time_us};
+use log::*;
 use tasks::{TaskControlBlock, TaskStatus};
 use context::{TaskContext};
 
@@ -20,19 +25,36 @@ pub struct TaskManager {
 struct TaskManagerInner {
     tasks: [TaskControlBlock; MAX_APP_NUM],
     current_task: usize, // only imply current task, cannot know anything about others.
+    timer_snapshot: usize, // snapshot of global timer.
+}
+
+impl TaskManagerInner {
+    fn refresh_global_timer(&mut self) -> usize{
+        let increment = get_time_us() - self.timer_snapshot;
+        self.timer_snapshot = get_time_us();
+        increment
+    }
 }
 
 impl TaskManager {
     fn mark_current_suspended(&self) {
         let mut inner =self.inner.exclusive_access();
         let cur_task = inner.current_task;
+        // settle kernel time increment
+        inner.tasks[cur_task].kernel_time += inner.refresh_global_timer();
         inner.tasks[cur_task].task_status = TaskStatus::Ready;
+        debug!("Task {} suspended!", cur_task);
     }
 
     fn mark_current_exited(&self) {
         let mut inner = self.inner.exclusive_access();
         let cur_task = inner.current_task;
+        // settle kernel time increment, and count this app
+        inner.tasks[cur_task].kernel_time += inner.refresh_global_timer();
+        info!("Task {} total running time: {} us in kernel, {} us in user",
+            cur_task, inner.tasks[cur_task].kernel_time , inner.tasks[cur_task].user_time);
         inner.tasks[cur_task].task_status = TaskStatus::Exited;
+        debug!("Task {} exited!", cur_task);
     }
 
     fn run_first_task(&self) -> !{
@@ -40,8 +62,10 @@ impl TaskManager {
         let task0 = &mut inner.tasks[0];
         task0.task_status = TaskStatus::Running;
         let next_task_cx_ptr = &task0.task_cx as *const TaskContext;
+        inner.refresh_global_timer();
         drop(inner);
         let mut _unused = TaskContext::zero_init();
+        debug!("Now task 0 is running!");
         unsafe {
             __switch(&mut _unused as *mut TaskContext, 
                 next_task_cx_ptr);
@@ -58,6 +82,7 @@ impl TaskManager {
             let current_task_cx_ptr = &mut inner.tasks[current].task_cx as *mut TaskContext;
             let next_task_cx_ptr = & inner.tasks[next].task_cx as *const TaskContext;
             drop(inner);
+            debug!("Now task {} is running!", current);
             unsafe {
                 __switch(current_task_cx_ptr, next_task_cx_ptr);
             }
@@ -76,6 +101,37 @@ impl TaskManager {
             inner.tasks[*id].task_status == TaskStatus::Ready
         })
     }
+
+    /*
+    fn get_current_task(&self) -> usize{
+        let mut inner = self.inner.exclusive_access();
+        inner.current_task
+    }
+     */
+
+    /*
+    fn update_time_record(&self, id:usize, mode:&str, time_passed: usize) {// update kernel time or user time of task $id.
+        debug!("now updating!");
+        let mut inner = self.inner.exclusive_access();
+        match mode {
+            "S" => {inner.tasks[id].kernel_time += time_passed;},
+            "U" => {inner.tasks[id].user_time += time_passed;},
+            _ => {panic!("Not a valid mode!");},
+        }
+    }
+     */
+
+    fn kernel_time_start(&self){// count user time
+        let mut inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.tasks[current].user_time += inner.refresh_global_timer();
+    }
+
+    fn kernel_time_end(&self){// count kernel time
+        let mut inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.tasks[current].kernel_time += inner.refresh_global_timer();
+    }
 }
 
 lazy_static! {
@@ -84,7 +140,9 @@ lazy_static! {
         let mut tasks = [
             TaskControlBlock {
                 task_cx: TaskContext::zero_init(),
-                task_status: TaskStatus::UnInit
+                task_status: TaskStatus::UnInit,
+                kernel_time: 0,
+                user_time: 0,
             };
             MAX_APP_NUM
         ];
@@ -97,6 +155,7 @@ lazy_static! {
             inner: unsafe { UPSafeCell::new(TaskManagerInner {
                 tasks,
                 current_task: 0,
+                timer_snapshot: get_time_us(),
             })},
         }
     };
@@ -126,4 +185,12 @@ fn mark_current_exited() {
 
 fn run_next_task() {
     TASK_MANAGER.run_next_task();
+}
+
+pub fn kernel_time_start(){
+    TASK_MANAGER.kernel_time_start();
+}
+
+pub fn kernel_time_end(){
+    TASK_MANAGER.kernel_time_end();
 }

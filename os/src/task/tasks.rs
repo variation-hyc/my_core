@@ -11,4 +11,6 @@ pub enum TaskStatus {
 pub struct TaskControlBlock {
     pub task_status: TaskStatus,
     pub task_cx: TaskContext,
+    pub kernel_time: usize,
+    pub user_time: usize,
 }
