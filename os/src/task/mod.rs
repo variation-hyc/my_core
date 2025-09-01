@@ -11,6 +11,7 @@ use crate::sync::up::UPSafeCell;
 use crate::{config::*, println};
 use crate::loader::{get_num_app, init_app_cx};
 use crate::timer::{get_time_us};
+use crate::trap::context::TrapContext;
 use log::*;
 use tasks::{TaskControlBlock, TaskStatus};
 use context::{TaskContext};
@@ -84,6 +85,7 @@ impl TaskManager {
             debug!("Now task {} is running!", current);
             unsafe {
                 __switch(current_task_cx_ptr, next_task_cx_ptr);
+                trace!("Could this be displayed after __switch?");
             }
         } else {
             info!("All applications completed!");
@@ -210,4 +212,11 @@ unsafe fn __switch(current_task_cx_ptr: *mut TaskContext, next_task_cx_ptr: *con
 
 fn get_switch_time_count() -> usize {
     unsafe { SWITCH_TIME_COUNT }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn switch_cost(cx: usize) -> usize {
+    //trace!("Now we are in switch_cost!");
+    unsafe {SWITCH_TIME_COUNT += get_time_us() - SWITCH_TIME_START;}
+    cx
 }

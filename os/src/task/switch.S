@@ -7,6 +7,7 @@
 .endm
     .section .text
     .globl __switch
+    .globl __after_switch
 __switch:
     # 阶段 [1]
     # __switch(
@@ -35,3 +36,9 @@ __switch:
     ld sp, 8(a1)
     # 阶段 [4]
     ret
+
+__after_switch:
+    mv a0, sp
+    call switch_cost
+    mv sp, a0
+    j __restore

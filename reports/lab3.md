@@ -1,5 +1,5 @@
 # Lab 3 Multiprog OS & Coop OS & Time-sharing OS
-## 一些问题和注意事项
+## 0. 一些问题和注意事项
 1. Lab 2 中实现的 `sys_write` 中的内存检查要小心，不能直接套用到 Lab3 中，因为应用程序加载的区域不再相同了，现在并非每一个应用程序都从 `APP_BASE_ADDRESS` 开始加载。
 2. 在实现 Multiprog OS 的过程中，要注意应用的加载和执行控制不再集成到 `batch.rs` 中，而是分离为 `loader.rs` 和 `task.rs` 两个子模块。
 3. 在用 `__switch` 函数切换任务上下文的时候，一个比较精妙的操作是：在 `task/switch.rs` 中将 `__switch` 的汇编代码硬编码到其中，然后声明 `__switch` 为一个 Rust 函数，这样编译器就可以帮我们自动插入保存和恢复寄存器的代码，省去了手动管理寄存器的麻烦。
@@ -7,3 +7,68 @@
 5. 反正 `sys_yield` 需要陷入内核态，为什么有了 `TrapContext`，还需要 `TaskContext` ?  
 6. `s0`~`s11` 寄存器是什么，为什么需要手动维护？是 Callee Saved 寄存器。`__switch` 函数是我们手写汇编的，所以编译器并不会自动帮我们维护 `__switch` 作为被调用者的寄存器，只会自动维护 `__switch` 的调用者的寄存器，所以需要我们手动维护。
 7. 目前不支持 Trap 的嵌套，运行在内核时，不会被 Trap 打断，具体而言，在 S-Mode，总是设置 `sstatus.sie` 为 0。
+8. 跟 Trap 相关的寄存器，如 `sstatus` 和 `sepc`，并非 caller saved 寄存器或者 callee saved 寄存器，而是特权上下文的一部分。
+9. `__switch` 函数结束后发生了什么？`__switch` 函数会返回到下一个任务的 `ra` 处，如果下一个任务是新的任务，其 `ra` 为 `__restore` 的入口处，因为每个任务的初始化代码为： `tasks[i].task_cx = TaskContext::goto_restore(init_app_cx(i));`，其中 `goto_restore` 函数把 `ra` 设置为 `__restore` 入口；如果下一个任务是之前已经运行了一段时间的任务，其 `ra` 在 `trap_handler` 的结束处，因为此任务之前一定触发了 `Trap::Interrupt(Interrupt::SupervisorTimer)`，然后执行 `suspend_current_and_run_next();` 进行任务切换，此时其 `ra` 被设置为 `suspend_current_and_run_next()` 的下一句，即 `trap_handler` 的结束处。不管怎样，`__switch` 结束后，一定能够立马顺利执行 `__restore`，从而回到用户态。
+10. 在调用 `__switch` 函数的地方的后面加一句 `trace!("Could this be displayed after __switch?");`，然后执行 `make run`，发现居然可以打印出这句话（见下图），有点反直觉啊，`__switch` 之后不是切换到下一个任务了吗？为什么之后这条语句还会被执行？的确是切换到下一个任务，但是下一个任务的返回地址恰恰就是 `__switch` 之后的那一条语句（`run_fist_task` 中的 `__switch` 除外，这一点从图示也可以看出），然后再从 `run_next_task`（或者 `run_first_task`）处层层返回，最终进入 `__restore`。![print_after_switch](pics/3-4.png)
+
+## 1. 课后练习
+1. 任务开始运行或者暂停的关键节点有：`mark_current_suspended`, `mark_current_exited`, `run_first_task` 和 `run_next_task`。只需要在函数里边加入相应的打印信息即可，例如：在 `mark_current_suspended` 中插入：`debug!("Task {} suspended!", cur_task);`。最终成效图（篇幅有限，仅展示部分）：![3-1](pics/3-1.png)
+2. （此题提到的函数的具体实现见 commit `feat: add kernel and user time counter`）关键是利用 `timer.rs` 中提供的 `get_time_us` 函数来监控系统运行的时间。为了能够统计各个应用程序在内核态和用户态上占用的时间，需要在 `TaskControlBlock` 结构体中加入 `user_time` 和 `kernel_time` 字段，还要在 `TaskManagerInner` 中加入 `timer_snapshot` 字段用于记录计时器的一个快照，函数 `refresh_global_timer` 负责更新快照，如此一来，就可用两次快照之间的增量来计算度过的时间。为了专门统计在内核中的时间，在 `trap_handler` 函数中的首尾处分别插入 `kernel_time_start` 和 `kernel_time_end` 函数，分别对 `user_time` 和 `kernel_time` 做一次结算。然后分别在 `mark_current_suspended` 和 `mark_current_exited` 中对 `kernel_time` 做一次结算，最后别忘了在 `run_first_task` 中插入一个 `refresh_global_timer` 函数，对计时器做初始化。
+
+在实践中，我踩了一个大坑——在某些函数的作用域中，`let inner = self.inner.exclusive_access()` 还没有得到释放的时候，我调用了另一个需要用到此可变引用的函数，例如，之前我实现了一个名为 `update_time_record` 的函数，作为一个统一接口，对 `kernel_time` 和 `user_time` 更新，接着我在 `mark_current_suspended` 中调用 `update_time_record`，编译器会报错：`already borrowed: BorrowMutError`。
+```rust
+fn mark_current_suspended(&self) {
+    let mut inner =self.inner.exclusive_access(); // <======== 已经申请了一个 borrow_mut.
+    let cur_task = inner.current_task;
+    // settle kernel time increment
+    self.update_time_record(cur_task, "S", inner.refresh_global_timer()); // <======== 错误：此函数内部申请了一个 borrow_mut， 然而前一个还没有释放!
+    debug!("Task {} suspended!", cur_task);
+}
+
+fn update_time_record(&self, id:usize, mode:&str, time_passed: usize) {// update kernel time or user time of task $id.
+    debug!("now updating!");
+    let mut inner = self.inner.exclusive_access();
+    match mode {
+        "S" => {inner.tasks[id].kernel_time += time_passed;},
+        "U" => {inner.tasks[id].user_time += time_passed;},
+        _ => {panic!("Not a valid mode!");},
+    }
+}
+```
+我这样写的初衷是为了尽量模块化，增加代码的可读性和可维护性，然而 Rust 为了安全起见，并不允许我这样做，这或许是一种不得已的取舍吧。
+3. 感觉比较复杂，暂时跳过。
+4. 题意应该是让我们算 `__switch` 函数的开销，比较棘手的是，`__switch` 函数是用汇编写的，我们不方便在这个函数的头尾处设置监视。实际上无需把监视放在内部，把监视放在 `__switch` 外部的两端即可（想不明白可以参考 0.9 小节和 0.10 小节中的讨论）。为了调用的方便，直接把原来的 `switch::__switch` 的两端加上监视，然后包装为新的 `__switch` 接口：
+```rust
+/// 切换的开始时间
+static mut SWITCH_TIME_START: usize = 0;
+/// 切换的总时间
+static mut SWITCH_TIME_COUNT: usize = 0;
+
+unsafe fn __switch(current_task_cx_ptr: *mut TaskContext, next_task_cx_ptr: *const TaskContext) {
+    unsafe {SWITCH_TIME_START = get_time_us();}
+    unsafe {switch::__switch(current_task_cx_ptr, next_task_cx_ptr);}
+    unsafe {SWITCH_TIME_COUNT += get_time_us() - SWITCH_TIME_START;}
+}
+
+fn get_switch_time_count() -> usize {
+    unsafe { SWITCH_TIME_COUNT }
+}
+```
+到此还没有结束，仔细想想会发现，对于第一次运行的任务，`switch::__switch` 返回之后并不会回到 `unsafe{SWITCH_TIME_COUNT += get_time_us() -SWITCH_TIME_START;}`， 而是会回到 `__restore`（因为初始化时 `ra` 寄存器被设置为 `__restore`），为了将第一次的切换开销也统计在内，还需要做出一些修改。为了将两种情况都包含在内，有一种想法是修改 `__restore` 函数，在开头先跳转到 `switch_cost` 函数（假设已经写好了），然后再回来。这样固然是可行，但是我觉得尽量不要对源码做这么大的修改，尤其是牵扯到 Trap 核心功能的代码。还有其他方法吗？经过思考，发现可以从初始化时的 `goto_restore` 函数入手，让 `goto_restore` 先不要直接把 `ra` 寄存器设置为 `__restore`，可以先设置为 `__after_switch`，然后让 `__after_switch` 执行计时的逻辑，然后再返回到 `__restore`，`__after_switch` 的具体写法值得一看：
+```
+__after_switch:
+    mv a0, sp
+    call switch_cost
+    mv sp, a0
+    j __restore
+```
+通过 `a0` 和 `sp` 的互相倒，巧妙的避免了 `sp` 的修改，从而使得 `__restore` 可以正常运行。其中的 `switch_cost` 函数可以定义在 `task/mod.rs` 中，利用 `#[unsafe(no_mangle)]` 和 `extern "C"` 让汇编得以调用。具体代码如下：
+```rust
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn switch_cost(cx: usize) -> usize {
+    //trace!("Now we are in switch_cost!");
+    unsafe {SWITCH_TIME_COUNT += get_time_us() - SWITCH_TIME_START;}
+    cx
+}
+```
+这样一来，不论是否为初次运行的任务，都可以在 `__switch` 前后执行统计切换时间的代码。再插一嘴，统计时间的代码中，尽量不要加入其他逻辑（例如 log 语句），否则会显著增加任务切换的消耗。
