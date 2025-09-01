@@ -12,6 +12,7 @@
 10. 在调用 `__switch` 函数的地方的后面加一句 `trace!("Could this be displayed after __switch?");`，然后执行 `make run`，发现居然可以打印出这句话（见下图），有点反直觉啊，`__switch` 之后不是切换到下一个任务了吗？为什么之后这条语句还会被执行？的确是切换到下一个任务，但是下一个任务的返回地址恰恰就是 `__switch` 之后的那一条语句（`run_fist_task` 中的 `__switch` 除外，这一点从图示也可以看出），然后再从 `run_next_task`（或者 `run_first_task`）处层层返回，最终进入 `__restore`。![print_after_switch](pics/3-4.png)
 
 ## 1. 课后练习
+### 1.1 编程题
 1. 任务开始运行或者暂停的关键节点有：`mark_current_suspended`, `mark_current_exited`, `run_first_task` 和 `run_next_task`。只需要在函数里边加入相应的打印信息即可，例如：在 `mark_current_suspended` 中插入：`debug!("Task {} suspended!", cur_task);`。最终成效图（篇幅有限，仅展示部分）：![3-1](pics/3-1.png)
 2. （此题提到的函数的具体实现见 commit `feat: add kernel and user time counter`）关键是利用 `timer.rs` 中提供的 `get_time_us` 函数来监控系统运行的时间。为了能够统计各个应用程序在内核态和用户态上占用的时间，需要在 `TaskControlBlock` 结构体中加入 `user_time` 和 `kernel_time` 字段，还要在 `TaskManagerInner` 中加入 `timer_snapshot` 字段用于记录计时器的一个快照，函数 `refresh_global_timer` 负责更新快照，如此一来，就可用两次快照之间的增量来计算度过的时间。为了专门统计在内核中的时间，在 `trap_handler` 函数中的首尾处分别插入 `kernel_time_start` 和 `kernel_time_end` 函数，分别对 `user_time` 和 `kernel_time` 做一次结算。然后分别在 `mark_current_suspended` 和 `mark_current_exited` 中对 `kernel_time` 做一次结算，最后别忘了在 `run_first_task` 中插入一个 `refresh_global_timer` 函数，对计时器做初始化。
 
@@ -35,7 +36,7 @@ fn update_time_record(&self, id:usize, mode:&str, time_passed: usize) {// update
     }
 }
 ```
-我这样写的初衷是为了尽量模块化，增加代码的可读性和可维护性，然而 Rust 为了安全起见，并不允许我这样做，这或许是一种不得已的取舍吧。
+我这样写的初衷是为了尽量模块化，增加代码的可读性和可维护性，然而 Rust 为了安全起见，并不允许我这样做，这或许是一种不得已的取舍吧。其实还有一种方法，就是重构已有的代码，将所有需要用到 `inner` 的逻辑块都模块化，这样每个 `inner` 都在各自模块中被释放，就不会出现这种问题，但是工作量可能较大，就此作罢。
 3. 感觉比较复杂，暂时跳过。
 4. 题意应该是让我们算 `__switch` 函数的开销，比较棘手的是，`__switch` 函数是用汇编写的，我们不方便在这个函数的头尾处设置监视。实际上无需把监视放在内部，把监视放在 `__switch` 外部的两端即可（想不明白可以参考 0.9 小节和 0.10 小节中的讨论）。为了调用的方便，直接把原来的 `switch::__switch` 的两端加上监视，然后包装为新的 `__switch` 接口：
 ```rust
@@ -72,3 +73,36 @@ pub unsafe extern "C" fn switch_cost(cx: usize) -> usize {
 }
 ```
 这样一来，不论是否为初次运行的任务，都可以在 `__switch` 前后执行统计切换时间的代码。再插一嘴，统计时间的代码中，尽量不要加入其他逻辑（例如 log 语句），否则会显著增加任务切换的消耗。
+5. 经过调查，了解到 `sstatus` 的 `sie` 为能够决定内核是否响应中断，`sie = 0` 时，S-Mode 屏蔽所有中断；`sie = 1` 时，S-Mode 可以响应中断。`spie` 是 `sie` 的备份，当中断发生时，`spie` 存入 `sie` 的值，然后 `sie` 再修改为 0。中断结束，即 `sret` 时，`sie` 再从 `spie` 恢复。具体的实现，暂且留到后面。
+   
+### 1.2 问答题
+
+## 2. 实践练习
+此题需要我们完成一个 `sys_task_info` 系统调用，要求能够反映任务的信息，例如当前查询的任务 ID，任务状态（Ready, Running 之类），任务的系统调用情况（系统调用种类和次数）还有任务运行的时间。题目提示我们需要维护一个 `TaskInfo` 结构体：
+```rust
+pub struct TaskInfo {
+    id: usize,
+    status: TaskStatus,
+    call: [SyscallInfo, MAX_SYSCALL_NUM],
+    time: (usize, usize) // 原来是 time: usize
+}
+
+struct SyscallInfo {
+    id: usize,
+    times: usize,
+}
+```
+为了更细致的反应运行时间，我把 `time` 的类型改为了 `(usize, usize)`，分别记录 `kernel_time` 和 `user_time`（反正我们之前已经实现了）。
+先想一想会有哪些主要的改动：首先每次切换任务时，需要同步 `status` 的改变（旧的任务被挂起， `status` 变为 `Ready`；新的任务开始，其 `status` 变为 `Running`；若有任务完成，其 `status` 变为 `Exited`）;每次对内核态或者用户态的运行时间结算时，也要同步反映到 `TaskInfo::time` 中；每次在 `trap_handler` 中进行系统调用时，需要同时记录其类型，并在次数上累加一次。总体来讲，尽量像之前一样向外提供各种功能的函数接口，而不是将一些变量直接暴露在外。
+
+为了管理方便，还是将所有的任务统一用 `TaskManager` 来管理。首先，在 `TaskManagerInner` 结构体中加入一个成员 `tasks_info` 来记录各个任务的信息：
+```rust
+struct TaskManagerInner {
+    tasks: [TaskControlBlock; MAX_APP_NUM],
+    tasks_info:[TaskInfo; MAX_APP_NUM], // <==== 新增
+    current_task: usize, // only imply current task, cannot know anything about others.
+    timer_snapshot: usize, // snapshot of global timer.
+}
+```
+
+既然题目说可以大胆修改已有框架，那么就先解决在 1.1.2（编程题第二题）中遇到的麻烦，现在，我打算尽量模块化各个功能，除了最底层的函数以外，尽量避免在函数中直接使用 `inner = self.inner.exclusive_access()`，从而避免使用嵌套函数容易出错的问题。

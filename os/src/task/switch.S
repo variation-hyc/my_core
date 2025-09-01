@@ -37,7 +37,7 @@ __switch:
     # 阶段 [4]
     ret
 
-__after_switch:
+__after_switch: # only be executed after a task's first run's __switch !
     mv a0, sp
     call switch_cost
     mv sp, a0
