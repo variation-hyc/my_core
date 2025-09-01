@@ -10,7 +10,6 @@ use lazy_static::lazy_static;
 use crate::sync::up::UPSafeCell;
 use crate::{config::*, println};
 use crate::loader::{get_num_app, init_app_cx};
-use crate::task::switch::__switch;
 use crate::timer::{get_time_us};
 use log::*;
 use tasks::{TaskControlBlock, TaskStatus};
@@ -87,6 +86,9 @@ impl TaskManager {
                 __switch(current_task_cx_ptr, next_task_cx_ptr);
             }
         } else {
+            info!("All applications completed!");
+            // 统计任务切换时间
+            info!("task switch time: {} us", get_switch_time_count());
             panic!("All Applications Completed!");
         }
     }
@@ -193,4 +195,19 @@ pub fn kernel_time_start(){
 
 pub fn kernel_time_end(){
     TASK_MANAGER.kernel_time_end();
+}
+
+/// 切换的开始时间
+static mut SWITCH_TIME_START: usize = 0;
+/// 切换的总时间
+static mut SWITCH_TIME_COUNT: usize = 0;
+
+unsafe fn __switch(current_task_cx_ptr: *mut TaskContext, next_task_cx_ptr: *const TaskContext) {
+    unsafe {SWITCH_TIME_START = get_time_us();}
+    unsafe {switch::__switch(current_task_cx_ptr, next_task_cx_ptr);}
+    unsafe {SWITCH_TIME_COUNT += get_time_us() - SWITCH_TIME_START;}
+}
+
+fn get_switch_time_count() -> usize {
+    unsafe { SWITCH_TIME_COUNT }
 }
