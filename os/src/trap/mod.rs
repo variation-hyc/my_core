@@ -3,7 +3,7 @@ pub mod context;
 use core::arch::global_asm;
 use riscv::register::{stvec, utvec::TrapMode, scause ,scause::*, stval, sie};
 use context::TrapContext;
-use crate::task::{suspend_current_and_run_next, kernel_time_start, kernel_time_end};
+use crate::task::{suspend_current_and_run_next, kernel_time_start, kernel_time_end, count_syscall_times};
 use crate::timer::set_next_trigger;
 use crate::{println};
 use crate::syscall::syscall;
@@ -31,6 +31,7 @@ pub fn trap_handler(cx: &mut TrapContext) -> &mut TrapContext {
     let stval = stval::read();
     match scause.cause() {
         Trap::Exception(Exception::UserEnvCall) => {
+            count_syscall_times(cx.x[17]);
             cx.sepc += 4;
             cx.x[10] = syscall(cx.x[17], [cx.x[10], cx.x[11], cx.x[12]]) as usize;
         }

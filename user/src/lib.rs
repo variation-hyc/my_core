@@ -3,9 +3,9 @@
 
 #[macro_use]
 pub mod console;
-mod syscall;
+pub mod syscall;
 mod lang_items;
-use syscall::*;
+pub use syscall::*;
 pub use console::{STDIN, STDOUT};
 
 #[unsafe(no_mangle)]
@@ -20,6 +20,36 @@ pub extern "C" fn _start() -> ! {
 #[unsafe(no_mangle)]
 fn main() -> i32 {
     panic!("Cannot find main!");
+}
+
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub enum TaskStatus {
+    UnInit,
+    Ready,
+    Running,
+    Exited,
+}
+
+const MAX_SYSCALL_NUM: usize = 500;
+#[repr(C)]
+#[derive(Debug)]
+pub struct TaskInfo {
+    /// Task status in it's life cycle
+    pub status: TaskStatus,
+    /// The numbers of syscall called by task
+    pub syscall_times: [u8; MAX_SYSCALL_NUM],
+    /// Total running time of task, which consists of kernel time and user time
+    pub time: usize,
+}
+
+impl TaskInfo {
+    pub fn new() -> Self {
+        TaskInfo {
+            status: TaskStatus::UnInit,
+            syscall_times: [0; MAX_SYSCALL_NUM],
+            time: 0,
+        }
+    }
 }
 
 fn clear_bss() {
@@ -37,4 +67,7 @@ pub fn exit(exit_code: i32) -> isize { sys_exit(exit_code) }
 pub fn yield_() -> isize { sys_yield()}
 pub fn get_time() -> isize {
     sys_get_time()
+}
+pub fn task_info(info: &mut TaskInfo) -> isize {
+    sys_task_info(info)
 }

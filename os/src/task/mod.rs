@@ -24,7 +24,6 @@ pub struct TaskManager {
 
 struct TaskManagerInner {
     tasks: [TaskControlBlock; config::MAX_APP_NUM],
-    tasks_info:[TaskInfo; config::MAX_APP_NUM],
     current_task: usize, // only imply current task, cannot know anything about others.
     timer_snapshot: usize, // snapshot of global timer.
 }
@@ -63,11 +62,10 @@ impl TaskManager {
     fn update_time_record(&self, id:usize, mode:&str, time_passed: usize) {// update kernel time or user time of task $id.
         //debug!("Now updating kernel & user time!");
         let mut inner = self.inner.exclusive_access();
+        inner.tasks[id].running_time += time_passed;
         match mode {
-            "S" => {inner.tasks[id].kernel_time += time_passed;
-                inner.tasks_info[id].time.0 = inner.tasks[id].kernel_time;},
-            "U" => {inner.tasks[id].user_time += time_passed;
-                inner.tasks_info[id].time.1 = inner.tasks[id].user_time;},
+            "S" => {inner.tasks[id].kernel_time += time_passed;},
+            "U" => {inner.tasks[id].user_time += time_passed;},
             _ => {panic!("Not a valid mode!");},
         }
     }
@@ -155,6 +153,32 @@ impl TaskManager {
             inner.tasks[*id].task_status == TaskStatus::Ready
         })
     }
+
+    // ========== externel usage ==========
+
+    fn count_syscall_times(&self, syscall_id: usize) {
+        let mut inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.tasks[current].syscall_times[syscall_id] += 1;
+    }
+
+    fn get_task_info(&self, info: *mut TaskInfo) -> isize {
+        if info.is_null(){
+            println!("Info is invalid!!!");
+            return -1;
+        }else{
+            let inner = self.inner.exclusive_access();
+            let current = inner.current_task;
+            unsafe {
+                *info = TaskInfo {
+                    status: inner.tasks[current].task_status,
+                    syscall_times: inner.tasks[current].syscall_times,
+                    time: inner.tasks[current].running_time,
+                };
+                return 0;
+            }
+        }
+    }
 }
 
 // create an only-one static TaskManager
@@ -163,18 +187,14 @@ lazy_static! {
     pub static ref TASK_MANAGER: TaskManager = {
         let num_app = get_num_app();
         let mut tasks = [TaskControlBlock::new(); config::MAX_APP_NUM];
-        let mut tasks_info = [TaskInfo::new(); config::MAX_APP_NUM];
         for i in 0..num_app {
             tasks[i].task_cx = TaskContext::goto_restore(init_app_cx(i));
             tasks[i].task_status = TaskStatus::Ready;
-            tasks_info[i].id = i;
-            tasks_info[i].status = TaskStatus::Ready;
         }
         TaskManager {
             num_app,
             inner: unsafe { UPSafeCell::new(TaskManagerInner {
                 tasks,
-                tasks_info,
                 current_task: 0,
                 timer_snapshot: get_time_us(),
             })},
@@ -236,4 +256,12 @@ pub unsafe extern "C" fn switch_cost(cx: usize) -> usize {
     //trace!("Now we are in switch_cost!");
     unsafe {SWITCH_TIME_COUNT += get_time_us() - SWITCH_TIME_START;}
     cx
+}
+
+pub fn count_syscall_times(syscall_id:usize) {
+    TASK_MANAGER.count_syscall_times(syscall_id);
+}
+
+pub fn get_task_info(info: *mut TaskInfo) -> isize {
+    TASK_MANAGER.get_task_info(info)
 }

@@ -15,6 +15,8 @@ pub struct TaskControlBlock {
     pub task_cx: TaskContext,
     pub kernel_time: usize,
     pub user_time: usize,
+    pub running_time: usize,
+    pub syscall_times: [u8; config::MAX_SYSCALL_NUM],
 }
 
 impl TaskControlBlock {
@@ -24,39 +26,26 @@ impl TaskControlBlock {
             task_status: TaskStatus::UnInit,
             kernel_time: 0,
             user_time: 0,
+            running_time: 0,
+            syscall_times: [0; config::MAX_SYSCALL_NUM],
         }
     }
 }
 
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct TaskInfo{
-    pub id: usize,
     pub status: TaskStatus,
-    pub call: [SyscallInfo; config::MAX_SYSCALL_NUM],
-    pub time: (usize, usize), // personal modify, record both kernel_time and user_time.
+    pub syscall_times: [u8; config::MAX_SYSCALL_NUM],
+    pub time: usize, // personal modify, record both kernel_time and user_time.
 }
 
-impl TaskInfo{
-    pub fn new() -> Self{
-        let mut call = [SyscallInfo{syscall_id:0, times:0}; config::MAX_SYSCALL_NUM];
-        for i in 0..config::MAX_SYSCALL_NUM {
-            call[i].syscall_id = i;
-        }
-        Self {
-            id: 0,
+impl TaskInfo {
+    pub fn new() -> Self {
+        TaskInfo {
             status: TaskStatus::UnInit,
-            call,
-            time: (0, 0),
+            syscall_times: [0; config::MAX_SYSCALL_NUM],
+            time: 0,
         }
     }
-
-    pub fn update_time(){
-        
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct SyscallInfo {
-    syscall_id: usize,
-    times: usize
 }
