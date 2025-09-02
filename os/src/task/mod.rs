@@ -232,6 +232,10 @@ pub fn kernel_time_end(){
     TASK_MANAGER.kernel_time_end();
 }
 
+pub fn get_current_task()->usize{
+    TASK_MANAGER.get_current_task()
+}
+
 /// 切换的开始时间
 static mut SWITCH_TIME_START: usize = 0;
 /// 切换的总时间

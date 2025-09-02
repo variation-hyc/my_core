@@ -5,18 +5,18 @@ use crate::trap::context::TrapContext;
 
 #[repr(align(4096))]
 #[derive(Clone, Copy)]
-struct KernelStack {
+pub struct KernelStack {
     data: [u8; KERNEL_STACK_SIZE],
 }
 
 #[repr(align(4096))]
 #[derive(Clone, Copy)]
-struct UserStack {
+pub struct UserStack {
     data: [u8; USER_STACK_SIZE],
 }
 
 impl KernelStack {
-    fn get_sp(&self) -> usize { //bottom of kernel stack
+    pub fn get_sp(&self) -> usize { //bottom of kernel stack
         self.data.as_ptr() as usize + KERNEL_STACK_SIZE
     }
 
@@ -30,14 +30,14 @@ impl KernelStack {
 }
 
 impl UserStack {
-    fn get_sp(&self) -> usize {
+    pub fn get_sp(&self) -> usize {
         self.data.as_ptr() as usize + USER_STACK_SIZE
     }
 }
 
 // stacks for all apps
-static KERNEL_STACK:[KernelStack; MAX_APP_NUM] = [KernelStack { data: [0; KERNEL_STACK_SIZE] }; MAX_APP_NUM];
-static USER_STACK:[UserStack; MAX_APP_NUM] = [UserStack { data: [0; USER_STACK_SIZE] }; MAX_APP_NUM];
+pub static KERNEL_STACK:[KernelStack; MAX_APP_NUM] = [KernelStack { data: [0; KERNEL_STACK_SIZE] }; MAX_APP_NUM];
+pub static USER_STACK:[UserStack; MAX_APP_NUM] = [UserStack { data: [0; USER_STACK_SIZE] }; MAX_APP_NUM];
 
 pub fn get_base_i(i:usize) -> usize { // load base of the i th app
     APP_BASE_ADDRESS + i * APP_SIZE_LIMIT

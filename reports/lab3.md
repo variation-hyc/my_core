@@ -219,6 +219,7 @@ impl TaskManger{
     // ......
 }
 ```
-至此 `sys_task_info` 系统调用实现完成。关于测试，特别是关于 `sys_write` 调用次数的测试，一定要注意到：官方代码中 `user/console.rs` 实现的 `print` 和 `Write Trait` 等和文档中搭建起来的不太一样，如果是后者，`sys_write` 只会调用一次，个人测试的时候注意修改即可。
+至此 `sys_task_info` 系统调用实现完成。关于测试，特别是关于 `sys_write` 调用次数的测试，一定要注意到：官方代码中 `user/console.rs` 实现的 `print` 和 `Write Trait` 等和文档中搭建起来的不太一样，如果是后者，`sys_write` 只会调用一次，个人测试的时候注意修改即可。另外，测试 `ch3_taskinfo` 的时候，要把其他的应用程序移除，否则会影响 `get_time` 的表现。
+
 在实践中，还有非常重要的一点要补充：一定要小心不要把 `TaskManager` 中的 `syscall_times` 数组开的太大，否则会爆内存，导致 `Page Fault` 的出现。我试着改为官方提供的 `[u32; MAX_SYSCALL_NUM]`，然后运行 `make run`，可以通过测试，但是如果加上 log 语句，即执行 `make run LOG=TRACE` ，又会爆内存，导致 `Page Fault`。在我的项目中，为了能够方便地查看日志输出，我选择把 `syscall_times` 数组进一步缩小为 `[u8; MAX_SYSCALL_NUM]`。
 
