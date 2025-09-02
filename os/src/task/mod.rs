@@ -28,10 +28,6 @@ struct TaskManagerInner {
     timer_snapshot: usize, // snapshot of global timer.
 }
 
-impl TaskManagerInner {
-    
-}
-
 impl TaskManager {
     // ========== general modules ==========
     
@@ -133,7 +129,7 @@ impl TaskManager {
             debug!("Now task {} is running!", next);
             unsafe {
                 __switch(current_task_cx_ptr, next_task_cx_ptr);
-                trace!("Could this be displayed after __switch?");
+                //trace!("Could this be displayed after __switch?");
             }
         } else {
             info!("All applications completed!");
@@ -146,7 +142,7 @@ impl TaskManager {
     fn find_next_task(&self) -> Option<usize> {
         let inner = self.inner.exclusive_access();
         let current = inner.current_task;
-        // Then traverse all other task, and find out the first whose task status is Ready.
+        // Then traverse all task, and find out the first whose task status is Ready.
         (current + 1..current + self.num_app + 1)
         .map(|id| id % self.num_app)
         .find(|id| {

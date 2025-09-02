@@ -68,6 +68,12 @@ pub fn yield_() -> isize { sys_yield()}
 pub fn get_time() -> isize {
     sys_get_time()
 }
+pub fn sleep(period_ms: usize) {
+    let start = get_time();
+    while get_time() < start + period_ms as isize {
+        sys_yield();
+    }
+}
 pub fn task_info(info: &mut TaskInfo) -> isize {
     sys_task_info(info)
 }

@@ -105,4 +105,120 @@ struct TaskManagerInner {
 }
 ```
 
-既然题目说可以大胆修改已有框架，那么就先解决在 1.1.2（编程题第二题）中遇到的麻烦，现在，我打算尽量模块化各个功能，除了最底层的函数以外，尽量避免在函数中直接使用 `inner = self.inner.exclusive_access()`，从而避免使用嵌套函数容易出错的问题。
+既然题目说可以大胆修改已有框架，那么就先解决在 1.1.2（编程题第二题）中遇到的麻烦，现在，我打算尽量模块化各个功能，除了最底层的函数以外，尽量避免在函数中直接使用 `inner = self.inner.exclusive_access()`，从而避免使用嵌套函数容易出错的问题。具体的函数实现见[task/mod.rs](/os/src/task/mod.rs)，此处不再赘述。接下来就是实现 `sys_task_info`。依照上面确定的思路，固然是没有问题的，但是我发现这样的实现和官方的测试样例（见[rCore-Tutorial-Code-2023S](https://github.com/LearningOS/rCore-Tutorial-Code-2023S)）接口完全对不上，官方的思路并非让我们在运行内核的时候维护一个 `TaskInfo` 变量，只是需要我们最终把 `sys_task_info` 的结果呈现到某个 `TaskInfo` 结构体中而已。这里给出测试程序中的片段，可以更加清楚其意图：
+```rust
+// user/src/bin/ch3_taskinfo.rs
+pun fn main() -> usize {
+    // ......
+    let mut info = TaskInfo::new();
+    // ......
+    assert_eq!(0, task_info(&mut info)); // <==== 呈现到 info 结构体中
+    // ......
+    assert_eq!(0, info.syscall_times[SYSCALL_EXIT]);
+    assert!(t4 - t1 <= info.time + 1);
+    // ......
+}
+```
+为了提供维护 `TaskInfo` 要求的任务状态，系统调用次数和运行时间功能，我在 `TaskControlBlock` 中新增了以下成员变量：
+```rust
+pub struct TaskControlBlock {
+    pub task_status: TaskStatus,
+    pub task_cx: TaskContext,
+    pub kernel_time: usize,
+    pub user_time: usize,
+    pub running_time: usize, // <===== 新增
+    pub syscall_times: [u8; config::MAX_SYSCALL_NUM], // <===== 新增
+}
+```
+得益于之前的封装函数，现在要维护 `running_time`，只需要一点点改动：
+```rust
+    fn update_time_record(&self, id:usize, mode:&str, time_passed: usize) {
+        let mut inner = self.inner.exclusive_access();
+        inner.tasks[id].running_time += time_passed; // <===== 新增
+        match mode {
+        // ....
+        }
+    }
+```
+至于 `syscall_times` 的维护，只需要在 `trap_handler` 中稍作添加——在触发 `Exception::UserEnvCall` 的时候将相应的系统调用的计数器加一即可。具体来讲，使用了 `TaskManager` 提供的 `count_syscall_times` 方法：
+```rust
+// trap/mod.rs
+pub fn trap_handler(cx: &mut TrapContext) -> &mut TrapContext {
+    // ......
+    match scause.cause() {
+        Trap::Exception(Exception::UserEnvCall) => {
+            count_syscall_times(cx.x[17]);
+            // ......
+        }
+        // ......
+    }
+}
+
+// task/mod.rs
+pub fn count_syscall_times(syscall_id:usize) {
+    TASK_MANAGER.count_syscall_times(syscall_id);
+}
+
+impl TaskManager {
+    // .......
+    fn count_syscall_times(&self, syscall_id: usize) {
+        let mut inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.tasks[current].syscall_times[syscall_id] += 1;
+    }
+    // ......
+}
+```
+其中 `user` 侧 `task_info` 的实现如下：
+```rust
+// user/src/lib.rs
+pub fn task_info(info: &mut TaskInfo) -> isize {
+    sys_task_info(info)
+}
+```
+`sys_task_info`如下：
+```rust
+// user/src/syscall.rs
+pub fn sys_task_info(info: &mut TaskInfo) -> isize {
+    syscall(SYSCALL_TASK_INFO, [info as *const _ as usize, 0, 0])
+}
+```
+可以看到，最终传递给 `syscall` 的参数，其实是原来的 `&mut TaksInfo` 经过类型转换后得到的地址（内存位置），因此我将 `os` 侧的 `sys_task_info` 系统调用设计为：
+```rust
+// os/syscall/process.rs
+pub fn sys_task_info(info: *mut TaskInfo) -> isize {
+    get_task_info(info)
+}
+```
+其中 `get_task_info` 负责具体地修改 `info` 指向的值：
+```rust
+// os/task/mod.rs
+pub fn get_task_info(info: *mut TaskInfo) -> isize {
+    TASK_MANAGER.get_task_info(info)
+}
+
+impl TaskManger{
+    // ......
+    fn get_task_info(&self, info: *mut TaskInfo) -> isize {
+        if info.is_null(){
+            println!("Info is invalid!!!");
+            return -1;
+        }else{
+            let inner = self.inner.exclusive_access();
+            let current = inner.current_task;
+            unsafe {
+                *info = TaskInfo {
+                    status: inner.tasks[current].task_status,
+                    syscall_times: inner.tasks[current].syscall_times,
+                    time: inner.tasks[current].running_time,
+                };
+                return 0;
+            }
+        }
+    }
+    // ......
+}
+```
+至此 `sys_task_info` 系统调用实现完成。关于测试，特别是关于 `sys_write` 调用次数的测试，一定要注意到：官方代码中 `user/console.rs` 实现的 `print` 和 `Write Trait` 等和文档中搭建起来的不太一样，如果是后者，`sys_write` 只会调用一次，个人测试的时候注意修改即可。
+在实践中，还有非常重要的一点要补充：一定要小心不要把 `TaskManager` 中的 `syscall_times` 数组开的太大，否则会爆内存，导致 `Page Fault` 的出现。我试着改为官方提供的 `[u32; MAX_SYSCALL_NUM]`，然后运行 `make run`，可以通过测试，但是如果加上 log 语句，即执行 `make run LOG=TRACE` ，又会爆内存，导致 `Page Fault`。在我的项目中，为了能够方便地查看日志输出，我选择把 `syscall_times` 数组进一步缩小为 `[u8; MAX_SYSCALL_NUM]`。
+
