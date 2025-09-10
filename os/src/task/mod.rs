@@ -5,12 +5,13 @@ pub mod tasks;
 
 
 use core::{task, time};
+use alloc::vec::Vec;
 use log::*;
 use lazy_static::lazy_static;
 
 use crate::sync::up::UPSafeCell;
 use crate::{config, println};
-use crate::loader::{get_num_app, init_app_cx};
+use crate::loader::{get_num_app, get_app_data};
 use crate::timer::{get_time_us};
 use crate::trap::context::TrapContext;
 use tasks::{TaskControlBlock, TaskStatus, TaskInfo};
@@ -23,9 +24,9 @@ pub struct TaskManager {
 }
 
 struct TaskManagerInner {
-    tasks: [TaskControlBlock; config::MAX_APP_NUM],
+    tasks: Vec<TaskControlBlock>,
     current_task: usize, // only imply current task, cannot know anything about others.
-    timer_snapshot: usize, // snapshot of global timer.
+    //timer_snapshot: usize, // snapshot of global timer.
 }
 
 impl TaskManager {
@@ -46,22 +47,40 @@ impl TaskManager {
         &mut inner.tasks[task_id].task_cx as *mut TaskContext
     }
 
+    fn get_current_token(&self) -> usize {
+        let inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.tasks[current].get_user_token()
+    }
+
+    fn get_current_trap_cx(&self) -> &mut TrapContext {
+        let inner = self.inner.exclusive_access();
+        let current = inner.current_task;
+        inner.tasks[current].get_trap_cx()
+    }
     // ========== time modules ==========
 
     fn refresh_global_timer(&self) -> usize {
+        /*
         let mut inner = self.inner.exclusive_access();
         let increment = get_time_us() - inner.timer_snapshot;
         inner.timer_snapshot = get_time_us();
         increment
+         */
+        0
     }
 
     fn update_time_record(&self, id:usize, mode:&str, time_passed: usize) {// update kernel time or user time of task $id.
         //debug!("Now updating kernel & user time!");
         let mut inner = self.inner.exclusive_access();
-        inner.tasks[id].running_time += time_passed;
+        //inner.tasks[id].running_time += time_passed;
         match mode {
-            "S" => {inner.tasks[id].kernel_time += time_passed;},
-            "U" => {inner.tasks[id].user_time += time_passed;},
+            "S" => {
+                //inner.tasks[id].kernel_time += time_passed;
+            },
+            "U" => {
+                //inner.tasks[id].user_time += time_passed;
+            },
             _ => {panic!("Not a valid mode!");},
         }
     }
@@ -98,8 +117,10 @@ impl TaskManager {
         self.update_time_record(cur_task, "S", self.refresh_global_timer());
         self.update_task_status(cur_task, TaskStatus::Exited);
         let mut inner =self.inner.exclusive_access();
+        /*
         info!("Task {} total running time: {} us in kernel, {} us in user",
             cur_task, inner.tasks[cur_task].kernel_time , inner.tasks[cur_task].user_time);
+         */
         debug!("Task {} exited!", cur_task);
     }
 
@@ -152,6 +173,7 @@ impl TaskManager {
 
     // ========== externel usage ==========
 
+    /*
     fn count_syscall_times(&self, syscall_id: usize) {
         let mut inner = self.inner.exclusive_access();
         let current = inner.current_task;
@@ -169,31 +191,40 @@ impl TaskManager {
                 *info = TaskInfo {
                     status: inner.tasks[current].task_status,
                     syscall_times: inner.tasks[current].syscall_times,
-                    time: inner.tasks[current].running_time,
+                    time: inner.tasks[current].kernel_time + inner.tasks[current].user_time,
                 };
                 return 0;
             }
         }
     }
+     */
+
+    fn get_task_info(&self, info: *mut TaskInfo) -> isize {
+        0
+    }
+    
 }
 
 // create an only-one static TaskManager
 
 lazy_static! {
+    /// a `TaskManager` global instance through lazy_static!
     pub static ref TASK_MANAGER: TaskManager = {
+        println!("init TASK_MANAGER");
         let num_app = get_num_app();
-        let mut tasks = [TaskControlBlock::new(); config::MAX_APP_NUM];
+        println!("num_app = {}", num_app);
+        let mut tasks: Vec<TaskControlBlock> = Vec::new();
         for i in 0..num_app {
-            tasks[i].task_cx = TaskContext::goto_restore(init_app_cx(i));
-            tasks[i].task_status = TaskStatus::Ready;
+            tasks.push(TaskControlBlock::new(get_app_data(i), i));
         }
         TaskManager {
             num_app,
-            inner: unsafe { UPSafeCell::new(TaskManagerInner {
-                tasks,
-                current_task: 0,
-                timer_snapshot: get_time_us(),
-            })},
+            inner: unsafe {
+                UPSafeCell::new(TaskManagerInner {
+                    tasks,
+                    current_task: 0,
+                })
+            },
         }
     };
 }
@@ -258,10 +289,21 @@ pub unsafe extern "C" fn switch_cost(cx: usize) -> usize {
     cx
 }
 
+/*
 pub fn count_syscall_times(syscall_id:usize) {
     TASK_MANAGER.count_syscall_times(syscall_id);
 }
 
+*/
 pub fn get_task_info(info: *mut TaskInfo) -> isize {
     TASK_MANAGER.get_task_info(info)
+}
+
+/// Get the current 'Running' task's token.
+pub fn current_user_token() -> usize {
+    TASK_MANAGER.get_current_token()
+}
+
+pub fn current_trap_cx() -> &'static mut TrapContext {
+    TASK_MANAGER.get_current_trap_cx()
 }

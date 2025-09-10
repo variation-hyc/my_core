@@ -1,38 +1,77 @@
 #![no_std]
 pub mod context;
-use core::arch::global_asm;
+use core::arch::{global_asm, asm};
 use riscv::register::{stvec, utvec::TrapMode, scause ,scause::*, stval, sie};
-use context::TrapContext;
-use crate::task::{suspend_current_and_run_next, exit_current_and_run_next,
-    kernel_time_start, kernel_time_end, count_syscall_times};
+pub use context::TrapContext;
+use crate::task::{current_user_token, current_trap_cx, exit_current_and_run_next, kernel_time_end, kernel_time_start, suspend_current_and_run_next };
 use crate::timer::set_next_trigger;
 use crate::{println};
 use crate::syscall::syscall;
+use crate::config::{TRAMPOLINE, TRAP_CONTEXT_BASE};
 
 global_asm!(include_str!("trap.S"));
 
 pub fn init() {
-    unsafe extern "C" {fn __alltraps();}
-    unsafe {
-        stvec::write(__alltraps as usize, TrapMode::Direct);//set entry of trap_handler code.
-    }
-
+    set_kernel_trap_entry();
 } 
 
+/// enable timer interrupt in supervisor mode
 pub fn enable_timer_interrupt() {
     unsafe {
         sie::set_stimer();
     }
 }
 
+fn set_kernel_trap_entry() {
+    unsafe {
+        stvec::write(trap_from_kernel as usize, TrapMode::Direct);
+    }
+}
+
+fn set_user_trap_entry() {
+    unsafe {
+        stvec::write(TRAMPOLINE as usize, TrapMode::Direct);
+    }
+}
+
 #[unsafe(no_mangle)]
-pub fn trap_handler(cx: &mut TrapContext) -> &mut TrapContext {
-    kernel_time_start();
+pub fn trap_from_kernel() -> ! {
+    panic!("a trap from kernel!");
+}
+
+#[unsafe(no_mangle)]
+pub fn trap_return() -> ! {
+    set_user_trap_entry();
+    let trap_cx_ptr = TRAP_CONTEXT_BASE;
+    let user_satp = current_user_token();
+    unsafe extern "C" {
+        fn __alltraps();
+        fn __restore();
+    }
+    let restore_va = __restore as usize - __alltraps as usize + TRAMPOLINE;
+    unsafe {
+        asm!(
+            "fence.i",
+            "jr {restore_va}",
+            restore_va = in(reg) restore_va,
+            in("a0") trap_cx_ptr,
+            in("a1") user_satp,
+            options(noreturn)
+        );
+    }
+    panic!("Unreachable in back_to_user!");
+}
+
+#[unsafe(no_mangle)]
+pub fn trap_handler(cx: &mut TrapContext) -> ! {
+    //kernel_time_start();
+   set_kernel_trap_entry();
+   let cx = current_trap_cx(); 
     let scause = scause::read();
     let stval = stval::read();
     match scause.cause() {
         Trap::Exception(Exception::UserEnvCall) => {
-            count_syscall_times(cx.x[17]);
+            //count_syscall_times(cx.x[17]);
             cx.sepc += 4;
             cx.x[10] = syscall(cx.x[17], [cx.x[10], cx.x[11], cx.x[12]]) as usize;
         }
@@ -57,8 +96,8 @@ pub fn trap_handler(cx: &mut TrapContext) -> &mut TrapContext {
             panic!("Unsupported trap {:?}, stval = {:#x}!", scause.cause(), stval);
         }
     }   
-    kernel_time_end();     
-    cx
+    //kernel_time_end();     
+    trap_return();
 }
 
 

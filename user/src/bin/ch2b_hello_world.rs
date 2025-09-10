@@ -6,6 +6,7 @@ extern crate user_lib;
 
 /// 正确输出：
 /// Hello world from user mode program!
+
 #[unsafe(no_mangle)]
 fn main() -> i32 {
     println!("Hello, world from user mode program!");
