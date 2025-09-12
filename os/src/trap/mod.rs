@@ -64,9 +64,9 @@ pub fn trap_return() -> ! {
 
 #[unsafe(no_mangle)]
 pub fn trap_handler(cx: &mut TrapContext) -> ! {
-    //kernel_time_start();
-   set_kernel_trap_entry();
-   let cx = current_trap_cx(); 
+    kernel_time_start();
+    set_kernel_trap_entry();
+    let cx = current_trap_cx(); 
     let scause = scause::read();
     let stval = stval::read();
     match scause.cause() {
@@ -96,7 +96,7 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
             panic!("Unsupported trap {:?}, stval = {:#x}!", scause.cause(), stval);
         }
     }   
-    //kernel_time_end();     
+    kernel_time_end();     
     trap_return();
 }
 

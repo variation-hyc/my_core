@@ -1,9 +1,10 @@
 use crate::println;
 use crate::task::tasks::TaskInfo;
 use crate::task::*;
-use crate::mm::{PageTable, MapArea, MapType, MapPermission};
+use crate::mm::{PageTable, MapArea, MapType, MapPermission, copy_data_to_user, translated_byte_buffer};
 use crate::timer::get_time_us;
 use core::slice;
+use log::*;
 
 #[repr(C)]
 #[derive(Debug)]
@@ -36,28 +37,22 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
 }
 */
 
+
 pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
-    let token = current_user_token();
-    let mut page_table = PageTable::from_token(token);
-    let len = core::mem::size_of::<TimeVal>();
-    let mut map_area = MapArea::new(
-        (ts as usize).into(), 
-        (ts as usize + len).into(), 
-        MapType::Framed, 
-        MapPermission::R | MapPermission::W
-    );
     let us = get_time_us();
     let time_val = TimeVal {
         sec: us / 1_000_000,
         usec: us % 1_000_000,
     };
-    unsafe {
-        let ptr_time_val = &time_val as *const TimeVal as *const u8;
-        let data = slice::from_raw_parts(ptr_time_val, len);
-        map_area.copy_data(&mut page_table, data);
-    }
+    let data: &[u8];
+    unsafe { data = slice::from_raw_parts(
+        &time_val as *const TimeVal as *const u8, 
+        core::mem::size_of::<TimeVal>());}
+    let token = current_user_token();
+    copy_data_to_user(ts as *const u8, token, data);
     0
 }
+
 
 pub fn sys_task_info(info: *mut TaskInfo) -> isize {
     get_task_info(info)

@@ -17,12 +17,11 @@ pub enum TaskStatus {
 pub struct TaskControlBlock {
     pub task_status: TaskStatus,
     pub task_cx: TaskContext,
-    pub memory_set: MemorySet, // memory set for this task
+    pub memory_set: MemorySet, // memory set of this task
     pub trap_cx_ppn: PhysPageNum, // physical page number of trap context in user space
     pub base_size: usize, // size of app data, from 0x0 to user stack bottom
-    //pub kernel_time: usize,
-    //pub user_time: usize,
-    //pub running_time: usize,
+    pub kernel_time: usize,
+    pub user_time: usize,
     //pub syscall_times: [u8; MAX_SYSCALL_NUM],
 }
 
@@ -56,6 +55,8 @@ impl TaskControlBlock {
             memory_set,
             trap_cx_ppn,
             base_size: user_sp,
+            kernel_time: 0,
+            user_time: 0,
         };
         // prepare TrapContext in user space
         let trap_cx = task_control_block.get_trap_cx();

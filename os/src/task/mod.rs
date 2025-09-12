@@ -26,7 +26,7 @@ pub struct TaskManager {
 struct TaskManagerInner {
     tasks: Vec<TaskControlBlock>,
     current_task: usize, // only imply current task, cannot know anything about others.
-    //timer_snapshot: usize, // snapshot of global timer.
+    timer_snapshot: usize, // snapshot of global timer.
 }
 
 impl TaskManager {
@@ -61,13 +61,10 @@ impl TaskManager {
     // ========== time modules ==========
 
     fn refresh_global_timer(&self) -> usize {
-        /*
         let mut inner = self.inner.exclusive_access();
         let increment = get_time_us() - inner.timer_snapshot;
         inner.timer_snapshot = get_time_us();
         increment
-         */
-        0
     }
 
     fn update_time_record(&self, id:usize, mode:&str, time_passed: usize) {// update kernel time or user time of task $id.
@@ -76,10 +73,10 @@ impl TaskManager {
         //inner.tasks[id].running_time += time_passed;
         match mode {
             "S" => {
-                //inner.tasks[id].kernel_time += time_passed;
+                inner.tasks[id].kernel_time += time_passed;
             },
             "U" => {
-                //inner.tasks[id].user_time += time_passed;
+                inner.tasks[id].user_time += time_passed;
             },
             _ => {panic!("Not a valid mode!");},
         }
@@ -108,7 +105,7 @@ impl TaskManager {
         // settle kernel time increment
         self.update_time_record(cur_task, "S", self.refresh_global_timer());
         self.update_task_status(cur_task, TaskStatus::Ready);
-        debug!("Task {} suspended!", cur_task);
+        trace!("Task {} suspended!", cur_task);
     }
 
     fn mark_current_exited(&self) {
@@ -117,17 +114,17 @@ impl TaskManager {
         self.update_time_record(cur_task, "S", self.refresh_global_timer());
         self.update_task_status(cur_task, TaskStatus::Exited);
         let mut inner =self.inner.exclusive_access();
-        /*
+        trace!("Task {} exited!", cur_task);
+        
         info!("Task {} total running time: {} us in kernel, {} us in user",
             cur_task, inner.tasks[cur_task].kernel_time , inner.tasks[cur_task].user_time);
-         */
-        debug!("Task {} exited!", cur_task);
+        
     }
 
     // ========== task running modules ==========
 
     fn run_first_task(&self) -> !{
-        debug!("Task 0 start!");
+        //debug!("Task 0 start!");
         let first:usize = 0;
         self.update_task_status(first, TaskStatus::Running);
         let next_task_cx_ptr = self.get_task_cx_ptr(first);
@@ -147,15 +144,15 @@ impl TaskManager {
             self.update_current_task(next);
             let current_task_cx_ptr = self.get_task_cx_ptr(current);
             let next_task_cx_ptr = self.get_task_cx_ptr(next);
-            debug!("Now task {} is running!", next);
+            trace!("Now task {} is running!", next);
             unsafe {
                 __switch(current_task_cx_ptr, next_task_cx_ptr);
                 //trace!("Could this be displayed after __switch?");
             }
         } else {
-            info!("All applications completed!");
+            trace!("All applications completed!");
             // 统计任务切换时间
-            info!("task switch time: {} us", get_switch_time_count());
+            trace!("task switch time: {} us", get_switch_time_count());
             panic!("All Applications Completed!");
         }
     }
@@ -223,6 +220,7 @@ lazy_static! {
                 UPSafeCell::new(TaskManagerInner {
                     tasks,
                     current_task: 0,
+                    timer_snapshot: 0,
                 })
             },
         }
