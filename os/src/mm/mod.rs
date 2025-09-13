@@ -4,6 +4,7 @@ pub mod page_table;
 pub mod frame_allocator;
 pub mod memory_set;
 
+pub use frame_allocator::*;
 pub use memory_set::*;
 pub use page_table::*;
 pub use address::*;

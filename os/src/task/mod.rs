@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use log::*;
 use lazy_static::lazy_static;
 
+use crate::mm::*;
 use crate::sync::up::UPSafeCell;
 use crate::{config, println};
 use crate::loader::{get_num_app, get_app_data};
@@ -125,6 +126,9 @@ impl TaskManager {
 
     fn run_first_task(&self) -> !{
         //debug!("Task 0 start!");
+        println!("=======================================================");
+        println!("==========      NOW APPS START RUNNING!      ==========");
+        println!("=======================================================");
         let first:usize = 0;
         self.update_task_status(first, TaskStatus::Running);
         let next_task_cx_ptr = self.get_task_cx_ptr(first);
@@ -202,8 +206,7 @@ impl TaskManager {
     
 }
 
-// create an only-one static TaskManager
-
+/// create an only-one static TaskManager
 lazy_static! {
     /// a `TaskManager` global instance through lazy_static!
     pub static ref TASK_MANAGER: TaskManager = {
@@ -304,4 +307,11 @@ pub fn current_user_token() -> usize {
 
 pub fn current_trap_cx() -> &'static mut TrapContext {
     TASK_MANAGER.get_current_trap_cx()
+}
+
+/// Push a MapArea to current task's memory set.
+pub fn push_map_area(start_va: VirtAddr, end_va: VirtAddr, map_perm: MapPermission) {
+    let mut inner = TASK_MANAGER.inner.exclusive_access();
+    let cur = inner.current_task;
+    inner.tasks[cur].memory_set.insert_framed_area(start_va, end_va, map_perm);
 }

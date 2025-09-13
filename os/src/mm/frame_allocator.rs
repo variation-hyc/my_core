@@ -9,6 +9,7 @@ use log::*;
 
 trait FrameAllocator {
     fn new() -> Self;
+    fn res_mem(&self) -> usize;
     fn alloc(&mut self) -> Option<PhysPageNum>;
     fn dealloc(&mut self, ppn: PhysPageNum);
 }
@@ -26,6 +27,10 @@ impl FrameAllocator for StackFrameAllocator {
             end: 0,
             recycled: Vec::new(),
         }
+    }
+
+    fn res_mem(&self) -> usize {
+        self.end - self.current + self.recycled.len()
     }
 
     fn alloc(&mut self) -> Option<PhysPageNum> {
@@ -109,4 +114,10 @@ fn frame_dealloc(ppn: PhysPageNum) {
     FRAME_ALLOCATOR
         .exclusive_access()
         .dealloc(ppn);
+}
+
+pub fn res_mem() -> usize {
+    FRAME_ALLOCATOR
+        .exclusive_access()
+        .res_mem()
 }

@@ -165,6 +165,7 @@ impl MemorySet {
         self.areas.push(map_area);
     }
 
+    /// push a new framed area to memory set
     pub fn insert_framed_area(
         &mut self, 
         start_va: VirtAddr, end_va: VirtAddr, perminssion: MapPermission

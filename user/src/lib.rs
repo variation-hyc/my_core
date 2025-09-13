@@ -100,3 +100,7 @@ pub fn sleep(period_ms: usize) {
 pub fn task_info(info: &mut TaskInfo) -> isize {
     sys_task_info(info)
 }
+
+pub fn mmap(start: usize, len: usize, prot: usize) -> isize {
+    sys_mmap(start, len, prot)
+}

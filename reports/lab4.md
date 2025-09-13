@@ -49,4 +49,135 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
     0
 }
 ```
-可以看到，用户态调用 `sys_get_time` 时，将一个 `TimeVal` 结构体的地址作为参数传入，然后切换到内核的地址空间执行具体内容。由于地址空间的改变，需要将用户态的地址转换为内核态的地址才能正确执行。物理地址是两者之间唯一的桥梁，找到用户态地址对应的物理地址并不算难事，但是根据物理地址反查页表中的虚拟地址很难，不过因为内核采用的是 `Idential` 的映射方式，也就是说物理地址和虚拟地址相等，即使内核开启了分页，也可以很方便地管理内存。现在还剩下一个问题，就是 `TimeVal` 结构体可能横跨两个页面，
+可以看到，用户态调用 `sys_get_time` 时，将一个 `TimeVal` 结构体的地址作为参数传入，然后切换到内核的地址空间执行具体内容。由于地址空间的改变，需要将用户态的地址转换为内核态的地址才能正确执行。物理地址是两者之间唯一的桥梁，找到用户态地址对应的物理地址并不算难事，但是根据物理地址反查页表中的虚拟地址很难，不过因为内核采用的是 `Idential` 的映射方式，也就是说物理地址和虚拟地址相等，即使内核开启了分页，也可以很方便地管理内存。现在还剩下一个问题，就是 `TimeVal` 结构体可能横跨两个页面，对此我们可以运用已经写好的 `page_table::translated_byte_buffer` 将 `TimeVal` 对应的若干段连续物理地址块提取出来，然后往里面塞数据。为了有普适性，我写了一个 `copy_data_to_user`，专门负责在内核态拷贝数据到用户态。
+```rust
+// mm/mod.rs
+
+/// only run this in kernel!
+pub fn copy_data_to_user(ptr: * const u8, token: usize, data: &[u8]){
+    let mut dst_vec = translated_byte_buffer(token, ptr, data.len());
+    let mut start: usize= 0;
+    for (i, dst) in dst_vec.into_iter().enumerate() {
+        let dst_len = dst.len();
+        let src = & data[start..start + dst_len];
+        dst.copy_from_slice(src);
+        start += dst_len;
+    }
+}
+```
+`sys_get_time` 的实现就很简单了：
+```rust
+pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
+    let us = get_time_us();
+    let time_val = TimeVal {
+        sec: us / 1_000_000,
+        usec: us % 1_000_000,
+    };
+    let data: &[u8];
+    unsafe { data = slice::from_raw_parts(
+        &time_val as *const TimeVal as *const u8, 
+        core::mem::size_of::<TimeVal>());}
+    let token = current_user_token();
+    copy_data_to_user(ts as *const u8, token, data);
+    0
+}
+```
+两个 `sleep` 测试样例也成功通过：![sleep_test_result](pics/4-2.png)
+### mmap 和 munmap 匿名映射
+题目已经将 `mmap` 的实现大大简化了：目标虚拟内存区间按页对齐，申请失败不需要考虑已分配页的回收。我的第一个想法是直接使用 `memory_set::MapArea` 中已有的方法 `map` 来实现这一功能，然而系统调用要求失败时直接返回 -1，而不是 panic，这和 `map` 中调用的 `map_one` 方法的设计产生冲突：
+```rust
+// mm::memory_set::MapArea::map_one
+
+pub fn map_one(&mut self, page_table: &mut PageTable, vpn: VirtPageNum) {
+    // ...
+        MapType::Framed => {
+            if let Some(frame) = frame_alloc() {
+                // ...
+            }else {
+                panic!("Memory used up!"); // <==== 这里直接 panic 了！
+            }             
+        }
+    // ...
+}
+```
+现在有两条路：1. 修改底层的实现逻辑，不要直接 panic，而是将执行结果嵌入一个 `Result`，然后交给上层处理。2. 自己重构一份代码，或者在调用可能产生 panic 的代码之前事先做判断。第一种方法动摇了根基，需要修改调用链上的所有函数，有点麻烦。而且这样做不符合裸机环境下的设计哲学，在这样一个底层的系统中，应该对错误比较严格，一旦发现，立即停止执行，不要让错误不断累积。基于这样的考虑，我选择第二条路。
+
+首先依次检查：`start` 是否按页对齐，`prot` 是否合法，可分配内存是否用完：
+```rust
+// syscall/process.rs
+
+pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
+    // 检查是否按页对齐
+    if VirtAddr(start).page_offset() != 0 {
+        error!("start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
+        return -1;
+    } 
+    // 检查 prot
+    if prot & !0x7 != 0 {
+        error!("the rest bits of prot: {:#x} are not 0", prot);
+        return -1;
+    } 
+    if prot & 0x7 == 0 {
+        error!("all bits of prot: {:#x} are 0, it is meaningless", prot);
+        return -1;
+    }
+    // 检查内存是否用完
+    let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
+    if step > res_mem() {
+        error!("memory used up!");
+        return -1;
+    }
+    let start_vpn: VirtPageNum = VirtAddr(start).into();
+    let end_vpn: VirtPageNum = (start_vpn.0 + step).into();
+    let page_table = PageTable::from_token(current_user_token());
+    let vpn_range = VPNRange::new(start_vpn, end_vpn);
+    // 检查虚拟地址是否已经分配
+    for vpn in vpn_range {
+        if let Some(pte) = page_table.translate(vpn) {
+            if pte.is_valid() {
+                error!("already been maped!");
+                return -1;
+            }
+        }
+    }
+    let start_va: VirtAddr = start_vpn.into();
+    let end_va: VirtAddr = end_vpn.into();
+    let map_perm = MapPermission::from_bits_truncate((prot << 1) as u8)
+        | MapPermission::U;
+    // 向当前任务的 memory_set 压入一个新的 MapArea
+    push_map_area(start_va, end_va, map_perm);
+    0
+}
+```
+然后获取当前任务的页表，并且检查每个 VPN 是否已经被分配过了。最后调用 `task::push_map_area` 向当前任务的 `memory_set` 压入一个新的 `MapArea`。
+
+其中 `res_mem` 的实现如下：
+```rust
+// mm/frame_allocator.rs
+
+/// 返回当前可用页面个数
+pub fn res_mem() -> usize {
+    FRAME_ALLOCATOR
+        .exclusive_access()
+        .res_mem()
+}
+
+impl FrameAllocator for StackFrameAllocator {
+    fn res_mem(&self) -> usize {
+        self.end - self.current + self.recycled.len()
+    }
+}
+```
+`push_map_area` 的实现如下：
+```rust
+// task/mod.rs
+
+pub fn push_map_area(start_va: VirtAddr, end_va: VirtAddr, map_perm: MapPermission) {
+    let mut inner = TASK_MANAGER.inner.exclusive_access();
+    let cur = inner.current_task;
+    inner.tasks[cur].memory_set.insert_framed_area(start_va, end_va, map_perm);
+}
+```
+最后也是顺利通过了 `mmap` 相关的四个测试样例：![mmap_test](pics/4-3.png)
+接下来要实现 `munmap`。
+
