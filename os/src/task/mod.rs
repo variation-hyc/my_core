@@ -309,9 +309,16 @@ pub fn current_trap_cx() -> &'static mut TrapContext {
     TASK_MANAGER.get_current_trap_cx()
 }
 
-/// Push a MapArea to current task's memory set.
-pub fn push_map_area(start_va: VirtAddr, end_va: VirtAddr, map_perm: MapPermission) {
+/// do mmap for current task
+pub fn current_task_mmap(start_vpn: VirtPageNum, end_vpn: VirtPageNum, map_perm: MapPermission) -> Result<(), usize> {
     let mut inner = TASK_MANAGER.inner.exclusive_access();
     let cur = inner.current_task;
-    inner.tasks[cur].memory_set.insert_framed_area(start_va, end_va, map_perm);
+    inner.tasks[cur].memory_set.mmap(start_vpn, end_vpn, map_perm)
+}
+
+/// do munmap for current task
+pub fn current_task_munmap(start_vpn: VirtPageNum, end_vpn: VirtPageNum) -> Result<(), ()> {
+    let mut inner = TASK_MANAGER.inner.exclusive_access();
+    let cur = inner.current_task;
+    inner.tasks[cur].memory_set.munmap(start_vpn, end_vpn)
 }

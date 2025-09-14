@@ -1,7 +1,7 @@
 use crate::task::tasks::TaskInfo;
 use crate::task::*;
-use crate::mm::{copy_data_to_user, res_mem, translated_byte_buffer, StepByOne, VPNRange};
-use crate::mm::{MemorySet, MapArea, MapPermission, MapType};
+use crate::mm::{copy_data_to_user, res_mem, translated_byte_buffer};
+use crate::mm::{MemorySet, MapArea, MapPermission, MapType, StepByOne, VPNRange};
 use crate::mm::{PageTable, PageTableEntry, PhysAddr, PhysPageNum, VirtAddr, VirtPageNum};
 use crate::timer::get_time_us;
 use crate::config::{PAGE_SIZE, PAGE_SIZE_BITS};
@@ -50,38 +50,50 @@ pub fn sys_task_info(info: *mut TaskInfo) -> isize {
 
 pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
     if VirtAddr(start).page_offset() != 0 {
-        error!("start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
+        error!("Start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
         return -1;
     } 
     if prot & !0x7 != 0 {
-        error!("the rest bits of prot: {:#x} are not 0", prot);
+        error!("The rest bits of prot: {:#x} are not 0", prot);
         return -1;
     } 
     if prot & 0x7 == 0 {
-        error!("all bits of prot: {:#x} are 0, it is meaningless", prot);
+        error!("All bits of prot: {:#x} are 0, it is meaningless", prot);
         return -1;
     }
     let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
-    if step > res_mem() {
-        error!("memory used up!");
-        return -1;
-    }
     let start_vpn: VirtPageNum = VirtAddr(start).into();
     let end_vpn: VirtPageNum = (start_vpn.0 + step).into();
-    let page_table = PageTable::from_token(current_user_token());
-    let vpn_range = VPNRange::new(start_vpn, end_vpn);
-    for vpn in vpn_range {
-        if let Some(pte) = page_table.translate(vpn) {
-            if pte.is_valid() {
-                error!("{:?} already been maped!", vpn);
-                return -1;
-            }
-        }
-    }
-    let start_va: VirtAddr = start_vpn.into();
-    let end_va: VirtAddr = end_vpn.into();
     let map_perm = MapPermission::from_bits_truncate((prot << 1) as u8)
         | MapPermission::U;
-    push_map_area(start_va, end_va, map_perm);
-    0
+    let result = current_task_mmap(start_vpn, end_vpn, map_perm);
+    match result {
+        Ok(()) => {return 0}
+        Err(err_code) => {
+            if err_code == 0 {
+                error!("Memory used up!");
+            } else {
+                error!("This area is already been mapped!");
+            }
+            return -1;
+        }
+    }
+}
+
+pub fn sys_munmap(start: usize, len: usize) -> isize {
+    if VirtAddr(start).page_offset() != 0 {
+        error!("start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
+        return -1;
+    } 
+    let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
+    let start_vpn: VirtPageNum = VirtAddr(start).into();
+    let end_vpn: VirtPageNum = (start_vpn.0 + step).into();
+    let munmap_result = current_task_munmap(start_vpn, end_vpn);
+    match munmap_result {
+        Ok(()) => {return 0;}
+        Err(()) => {
+            error!("illegal vpn range in munmap: start {:?}, end {:?}", start_vpn, end_vpn);
+            return -1;
+        }
+    }
 }

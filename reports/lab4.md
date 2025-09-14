@@ -1,4 +1,4 @@
-# Lab 3 Address Space OS
+# Lab 4 Address Space OS
 ## 0 一些问题和注意事项
 1. 按照文档中的写法，`os/src/mm/heap_allocator` 中将 `HEAP_SPACE` 声明为 `static mut`，之后在 `init_heap` 函数中写道 `HEAP_SPACE.as_ptr()`，对此我的项目中 rust 编译器会报错：`error: creating a shared reference to mutable static is discouraged`（rust 版本：rustc 1.87.0-nightly （ce36a966c 2025-02-17））。究其原因，`.as_ptr()` 方法被调用时，为 `HEAP_SPACE` 隐式地创建了一个共享引用，从而触发报错。为了绕开共享引用，我们可以用 `&raw` 操作符直接获取 `HEAP_SPACE` 的地址：
 ```rust
@@ -23,7 +23,7 @@ pub fn init_heap() {
 8.  进一步解释开启分页之后 Trap 上下文的实现，尤其是为什么必须在用户的地址空间中存入 Trap 上下文？先看看如果还像以往一样把用户的寄存器存在内核栈上会有什么问题：首先不能立马开始在 `sp` 处存寄存器的值，因为此时还在用户态，页表并不是内核的页表，所以这样的存储没有意义。这样的话，能不能一开始就修改 `satp` 寄存器来切换页表呢？理论上好像不会有问题，但是实际上 RISC-V 没有提供额外的寄存器来切换和保存用户态和内核态的 `satp`，就像之前对用户栈指针和内核栈指针做的一样（`sscratch` 和 `sp` 互相倒），如果强行做切换，势必导致寄存器值的污染。这么看来，只好在用户的地址空间中保存 Trap 上下文，想想也是，自己用的东西为什么要交给别人保管呢？具体来讲，在 `trap.S` 的 `__all_trap` 中，直接把寄存器的值存到当前的用户栈中，最后再切换 `satp` 即可；在 `__restore` 中，一开始就把 `satp` 换成用户的 `satp`，然后逐步从自己的内存中恢复寄存器的值就可以了。所以说 `__all_traps` 中的第一句 `csrrw sp, sscratch, sp` 中的 `sp` 的含义也不再是内核栈栈顶，而是 Trap 上下文的入口处，也就是 `*TrapContext`。此时内核栈栈顶无处可存，所以要在 `TrapContext` 上新开辟一个变量 `kernel_sp` 来存储它。
 9.  注意到 `TrapContext` 在用户空间上维护，而 `TaskContext` 还是在内核空间上维护，所以 `__switch` 函数不用修改。内核地址空间大体分为两个部分：低 256 GiB 和高 256 GiB。在低 256 GiB 中，除了内核代码的各个段，还有一段区域预留给可分配的物理帧；在高 256 GiB 中，存放着各个任务的内核栈，和一个跳板，各个内核栈之间隔着一个保护页。
 10. `token` 是什么含义？`token` 是一个符合 SV39 规范的64位无符号整数，代表某个多级页表的入口，即一级页表的地址。
-11. 疑问：`mm/memory_set` 中的 `MapArea` 结构体中的 `data_frames` 成员有什么用？看起来是一个储存虚拟地址和 `FrameTracker` 组成的键值对的 `BTreeMap`，可是 `page_table` 已经记录了相应的映射啊，为什么还需要 `data_frames` 呢？因为调用 `unmap_one` 和 `unmap` 方法时，会删除相应的键值对，`FrameTracker` 会自动调用 `drop` 方法，将其关联的物理页的内存释放。
+11. 疑问：`mm/memory_set` 中的 `MapArea` 结构体中的 `data_frames` 成员有什么用？看起来是一个储存虚拟地址和 `FrameTracker` 组成的键值对的 `BTreeMap`，可是 `page_table` 已经记录了相应的映射啊，为什么还需要 `data_frames` 呢？因为调用 `unmap_one` 和 `unmap` 方法时，会删除相应的键值对，`FrameTracker` 会自动调用 `drop` 方法，将其关联的物理页的内存释放，这样就使得内存释放非常方便。
 12. `__all_traps` 的地址是怎样被设置为 `TRAMPOLINE` 的？首先，在 `src/trap/trap.S` 中，将 `__all_traps` 和 `__restore` 的代码标识为 `.text.trampoline` 段，然后在 `src/linker.ld` 中将 `.text.trampoline` 段加入 `.text` 段。这样这段代码就被加载到了物理内存中我们希望的地方。在 `MemorySet` 的 `new_kernel` 方法中，首先调用 `map_trampoline` 方法，将 `.text.trampoline` 段关联到 `TRAMPOLINE` 这个虚拟地址处（一个页面的大小），然后使用 `MemorySet` 的 `push` 方法，将代表 `.text` 段的若干个 `MapArea` 加入到其中，这样就完成了记录。值得注意的是，`push` 方法的第二个参数 `data` 被设置为了 `None`（不同于加载应用程序时的做法），但是这并不代表这部分没有数据，实际上，在内核的二进制文件被加载到 QEMU 上时，这些数据就已经在物理内存中了，我们要做的只是和虚拟地址关联起来而已。
 13. 堆分为内核堆和用户堆，内核堆的空间本质是我们在 `mm/heap_allocator.rs` 中定义的 `HEAP_SPACE`，位于内核的 `.bss` 段上，由 `HEAP_ALLOCATOR` 管理；而用户堆只是虚拟地址空间中的一个抽象，其内存本质上属于 `FRAME_ALLOCATOR` 关联的一段空间（从 `ekernel` 到 `MEMORY_END`）。
 14. 
@@ -179,5 +179,7 @@ pub fn push_map_area(start_va: VirtAddr, end_va: VirtAddr, map_perm: MapPermissi
 }
 ```
 最后也是顺利通过了 `mmap` 相关的四个测试样例：![mmap_test](pics/4-3.png)
-接下来要实现 `munmap`。
+接下来要实现 `munmap`。`munmap` 看上去很简单，不就是调用 `MapArea` 的 `unmap` 方法吗？然而，除了要解除映射之外，还要维护当前任务的 `memory_set` 中的 `MapArea` 列表。我们想要去除的区域，可能会与已有的若干个 `MapArea` 交叠，需要依次剔除每一个交叠部分，并且根据剩下的情况重新构建 `MapArea` 列表。交叠部分分为三种情况：1. 刚好与 `MapArea` 一致。直接从列表中剔除即可。2. 与 `MapArea` 的某一端重叠。修改此 `MapArea` 的范围即可。3. 在此 `MapArea` 的中间挖掉了一块。这种情况最复杂，会产生两个新的 `MapArea`。在某些运用场景下（例如管理庞大的数据库），为了高效地支持如此复杂的删除和插入操作，需要用优良的数据结构（例如红黑树）来管理各个 `MapArea`。然而对于我们这个玩具操作系统，用 Vec 就好了，并不会对性能带来很大影响。再者，大佬 Knuth 有一句名言：“过早的优化是万恶之源”，我非常认可，所以暂且不考虑用红黑树管理的事，先老老实实实现基本功能吧。
+
+
 

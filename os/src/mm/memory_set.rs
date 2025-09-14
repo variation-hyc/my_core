@@ -1,4 +1,5 @@
-use alloc::collections::btree_map::BTreeMap;
+#![no_std]
+use alloc::{collections::btree_map::BTreeMap, format};
 use alloc::vec::Vec;
 use alloc::vec;
 use alloc::sync::Arc;
@@ -7,10 +8,10 @@ use riscv::register::satp;
 use core::arch::asm;
 
 use crate::mm::{address::{PhysAddr, PhysPageNum, VirtAddr, VirtPageNum, VPNRange, StepByOne}, 
-    frame_allocator::{frame_alloc, FrameTracker}, 
+    frame_allocator::{frame_alloc, FrameTracker, res_mem}, 
     page_table::{PTEFlags, PageTable, PageTableEntry}};
 use crate::sync::up::UPSafeCell;
-use crate::config::{PAGE_SIZE, MEMORY_END, USER_STACK_SIZE, TRAMPOLINE, TRAP_CONTEXT_BASE, KERNEL_STACK_SIZE};
+use crate::config::*;
 use crate::println;
 use log::*;
 
@@ -43,6 +44,22 @@ impl MapArea {
             map_type,
             map_perm,
         }
+    }
+
+    /// split off a MapArea by split_vpn.
+    /// returns the second half, and the origin MapArea is set to be the first half. 
+    pub fn split_off(&mut self, split_vpn: VirtPageNum) -> Self {
+        let map_type = self.map_type;
+        let map_perm = self.map_perm;
+        let split_data_frames = self.data_frames.split_off(&split_vpn);
+        let split_map_area = Self {
+            vpn_range: VPNRange::new(split_vpn, self.vpn_range.get_end()),
+            data_frames: split_data_frames,
+            map_type,
+            map_perm,
+        };
+        self.vpn_range = VPNRange::new(self.vpn_range.get_start(), split_vpn);
+        split_map_area
     }
 
     /// decide the vpn's ppn(if Identical, ppn = vpn; if Framed, frame_alloc), and map them.
@@ -114,6 +131,8 @@ impl MapArea {
             current_vpn.step();
         }
     }
+
+
 }
 
 bitflags ! {
@@ -162,7 +181,10 @@ impl MemorySet {
         if let Some(data) = data {
             map_area.copy_data(&mut self.page_table, data);
         }
-        self.areas.push(map_area);
+        let vpn_range = map_area.vpn_range;
+        let idx = self.locate_extern_range(vpn_range).unwrap();
+        self.areas.insert(idx, map_area);
+        //self.areas.push(map_area);
     }
 
     /// push a new framed area to memory set
@@ -227,6 +249,8 @@ impl MemorySet {
             MapPermission::R | MapPermission::W,
         ), None);
         //debug!("after memory_set");
+        println!("==========     kernel VMA layout      ==========");
+        memory_set.display_map_area_layout();
         memory_set
     }
 
@@ -295,11 +319,118 @@ impl MemorySet {
         }
     }
 
-    /// Translate a virtual page number to a page table entry
+    /// Translate a virtual page number into a page table entry
     pub fn translate(&self, vpn: VirtPageNum) -> Option<PageTableEntry> {
         self.page_table.translate(vpn)
     }
 
+    pub fn display_map_area_layout(&self) {
+        for area in self.areas.iter() {
+            let range = area.vpn_range;
+            let map_type = area.map_type;
+            let map_perm = area.map_perm;
+            println!("VMA range: {:?}, {:?}     map type: {:?}      map permission: {:?}", 
+                range.get_start(), range.get_end(), map_type, map_perm);
+        }
+    }
+
+    /// Locate the position where a new map area should be inserted.
+    /// return None if the new map area overlaps with the old ones.
+    pub fn locate_extern_range(&self, range: VPNRange) -> Option<usize> {
+        let start = range.get_start();
+        let end = range.get_end();
+        for i in (0..self.areas.len()).rev() {
+            let e = self.areas[i].vpn_range.get_end();
+            let mut pre_s =  VirtPageNum(MAX_VPN);
+            if i < self.areas.len() - 1 {
+                pre_s = self.areas[i + 1].vpn_range.get_start();
+            }
+            if e <= start && pre_s >= end{
+                return Some(i + 1);
+            }
+            if e <= start && pre_s < end {
+                return None;
+            }
+        }
+        Some(0)
+    }
+
+    /// Locate which map areas a vpn range belongs to.
+    /// if range is illegal (e.g. cannot be fully covered), 
+    /// then returns an empty Vec.
+    pub fn locate_sub_range(&self, range: VPNRange) -> Vec<usize> {
+        let mut start = range.get_start();
+        let end = range.get_end();
+        let mut result: Vec<usize> = Vec::new();
+        for i in 0..self.areas.len() {
+            if start >= end {
+                break;
+            }
+            let r = self.areas[i].vpn_range;
+            if r.cover(start){
+                result.push(i);
+                start = r.get_end();
+            }
+        }
+        if start < end {
+            Vec::new()
+        }else{
+            result
+        }
+    }
+
+    pub fn mmap(&mut self, start_vpn: VirtPageNum, end_vpn: VirtPageNum, map_perm: MapPermission) -> Result<(), usize> {
+        if end_vpn.0 - start_vpn.0 > res_mem() { // memory used up
+            return Err(0);
+        }
+        let range = VPNRange::new(start_vpn, end_vpn);
+        for vpn in range {
+            if let Some(pte) = self.page_table.translate(vpn) {
+                if pte.is_valid() { // already been maped
+                    return Err(1);
+                }
+            }
+        }
+        let start_va: VirtAddr = start_vpn.into();
+        let end_va: VirtAddr = end_vpn.into();
+        self.insert_framed_area(start_va, end_va, map_perm);
+        Ok(())
+    }
+
+    pub fn munmap(&mut self, start_vpn: VirtPageNum, end_vpn: VirtPageNum) -> Result<(), ()>{
+        let vpn_range = VPNRange::new(start_vpn, end_vpn);
+        let locatoin = self.locate_sub_range(vpn_range);
+        if locatoin.is_empty() {
+            return Err(());
+        }
+        for &idx in locatoin.iter().rev() {
+            let area = &mut self.areas[idx];
+            let area_start_vpn = area.vpn_range.get_start();
+            let area_end_vpn = area.vpn_range.get_end();
+            match (start_vpn <= area_start_vpn, area_end_vpn <= end_vpn) {
+                (true, true) => {// just delete all
+                    let mut area_to_remove = self.areas.remove(idx);
+                    area_to_remove.unmap(&mut self.page_table);
+                }
+                (true, false) => {// delete second half
+                    let new_area = area.split_off(end_vpn);
+                    area.unmap(&mut self.page_table);
+                    *area = new_area;
+                }
+                (false, true) => {// delete first half
+                    let mut delete_area = area.split_off(start_vpn);
+                    delete_area.unmap(&mut self.page_table);
+                }
+                (false, false) => {// map area is divided into 3 parts: first half, middle(should be deleted), second half
+                    let area_after = area.split_off(end_vpn);
+                    let mut area_to_unmap = area.split_off(start_vpn);
+                    area_to_unmap.unmap(&mut self.page_table);
+                    self.areas.insert(idx + 1, area_after);
+                }
+            }
+        }
+        Ok(())
+    }
 
 }
 

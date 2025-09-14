@@ -205,6 +205,10 @@ where
     pub fn get_end(&self) -> T {
         self.r
     }
+
+    pub fn cover(&self, p: T) -> bool {
+        p >= self.l && p < self.r
+    }
 }
 
 impl<T> IntoIterator for SimpleRange<T>
