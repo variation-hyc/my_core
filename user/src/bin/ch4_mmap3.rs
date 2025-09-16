@@ -16,6 +16,12 @@ fn main() -> i32 {
     let len: usize = 4096;
     let prot: usize = 3;
     assert_eq!(0, mmap(start, len, prot));
+    unsafe {
+        let str = "hello mmap!";
+        let src_addr = str.as_ptr();
+        let dst_addr = start as *mut u8;
+        dst_addr.copy_from(src_addr, str.len());
+    }
     assert_eq!(mmap(start - len, len + 1, prot), -1);
     assert_eq!(mmap(start + len + 1, len, prot), -1);
     assert_eq!(mmap(start + len, len, 0), -1);
