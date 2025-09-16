@@ -21,6 +21,9 @@ fn main() -> i32 {
         let src_addr = str.as_ptr();
         let dst_addr = start as *mut u8;
         dst_addr.copy_from(src_addr, str.len());
+        let byte_slice = core::slice::from_raw_parts(dst_addr, str.len());
+        let dst_str = core::str::from_utf8(byte_slice).unwrap();
+        println!("{:?}", dst_str);
     }
     assert_eq!(mmap(start - len, len + 1, prot), -1);
     assert_eq!(mmap(start + len + 1, len, prot), -1);

@@ -415,6 +415,7 @@ impl MemorySet {
             let end_va: VirtAddr = end_vpn.into();
             let vma = MapArea::new(start_va, end_va, MapType::Framed, map_perm);
             self.push_bare(vma, idx);
+            //self.insert_framed_area(start_va, end_va, map_perm);
             Ok(())
         }else {
             Err(1)
@@ -469,6 +470,7 @@ impl MemorySet {
             let vma = &mut self.areas[vma_idx];
             let vma_map_perm = vma.map_perm;
             if vma_map_perm.contains(required_perm) { // legal page fault
+                warn!("legal page fault!");
                 vma.map_one(&mut self.page_table, va.floor());
                 return Ok(());
             } else {
