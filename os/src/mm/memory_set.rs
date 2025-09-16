@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use alloc::vec;
 use alloc::sync::Arc;
 use lazy_static::lazy_static;
-use riscv::register::satp;
+use riscv::register::{satp, scause, scause::*};
 use core::arch::asm;
 
 use crate::mm::{address::{PhysAddr, PhysPageNum, VirtAddr, VirtPageNum, VPNRange, StepByOne}, 
@@ -175,6 +175,12 @@ impl MemorySet {
         self.page_table.token()
     }
 
+    /// Push a bare(unmapped, unallocated) MapArea into MemorySet.
+    fn push_bare(&mut self, map_area: MapArea, idx: usize) {
+        let vpn_range = map_area.vpn_range;
+        self.areas.insert(idx, map_area)
+    }
+
     /// push a new map area into mem set, and insert inital data by choice
     fn push(&mut self, mut map_area: MapArea, data: Option<&[u8]>) {
         map_area.map(&mut self.page_table);
@@ -250,7 +256,7 @@ impl MemorySet {
         ), None);
         //debug!("after memory_set");
         println!("==========     kernel VMA layout      ==========");
-        memory_set.display_map_area_layout();
+        memory_set.display_vma_layout();
         memory_set
     }
 
@@ -324,7 +330,8 @@ impl MemorySet {
         self.page_table.translate(vpn)
     }
 
-    pub fn display_map_area_layout(&self) {
+    /// Display each VMA's start vpn, end vpn, and map permission. 
+    pub fn display_vma_layout(&self) {
         for area in self.areas.iter() {
             let range = area.vpn_range;
             let map_type = area.map_type;
@@ -334,7 +341,25 @@ impl MemorySet {
         }
     }
 
-    /// Locate the position where a new map area should be inserted.
+    /// Find a virtual addresss locate in which VMA.
+    pub fn find_vma(&self, va: VirtAddr) -> Option<usize> {
+        let vpn: VirtPageNum = va.floor();
+        let mut low: usize = 0;
+        let mut high: usize = self.areas.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let s = self.areas[mid].vpn_range.get_start();
+            let e = self.areas[mid].vpn_range.get_end();
+            match (vpn >= s, vpn <= e) {
+                (true ,true) => {return Some(mid);}
+                (false, _) => {high = mid;}
+                (_, false) => {low = mid + 1;} 
+            }
+        }
+        None
+    }
+
+    /// Locate the position (index in area Vec) where a new map area should be inserted.
     /// return None if the new map area overlaps with the old ones.
     pub fn locate_extern_range(&self, range: VPNRange) -> Option<usize> {
         let start = range.get_start();
@@ -379,24 +404,24 @@ impl MemorySet {
         }
     }
 
+    /// Create a new framed VMA.
     pub fn mmap(&mut self, start_vpn: VirtPageNum, end_vpn: VirtPageNum, map_perm: MapPermission) -> Result<(), usize> {
         if end_vpn.0 - start_vpn.0 > res_mem() { // memory used up
             return Err(0);
         }
         let range = VPNRange::new(start_vpn, end_vpn);
-        for vpn in range {
-            if let Some(pte) = self.page_table.translate(vpn) {
-                if pte.is_valid() { // already been maped
-                    return Err(1);
-                }
-            }
+        if let Some(idx) = self.locate_extern_range(range) {
+            let start_va: VirtAddr = start_vpn.into();
+            let end_va: VirtAddr = end_vpn.into();
+            let vma = MapArea::new(start_va, end_va, MapType::Framed, map_perm);
+            self.push_bare(vma, idx);
+            Ok(())
+        }else {
+            Err(1)
         }
-        let start_va: VirtAddr = start_vpn.into();
-        let end_va: VirtAddr = end_vpn.into();
-        self.insert_framed_area(start_va, end_va, map_perm);
-        Ok(())
     }
 
+    /// Unmap a VMA.
     pub fn munmap(&mut self, start_vpn: VirtPageNum, end_vpn: VirtPageNum) -> Result<(), ()>{
         let vpn_range = VPNRange::new(start_vpn, end_vpn);
         let locatoin = self.locate_sub_range(vpn_range);
@@ -431,6 +456,28 @@ impl MemorySet {
         }
         Ok(())
     }
+
+    /// Handle page fault.
+    pub fn page_fault_handler(&mut self, va: VirtAddr, cause: Scause) -> Result<(), ()> {
+        if let Some(vma_idx) = self.find_vma(va) {
+            let required_perm = match cause.cause() {
+                Trap::Exception(Exception::InstructionPageFault) => MapPermission::X,
+                Trap::Exception(Exception::LoadPageFault) => MapPermission::R,
+                Trap::Exception(Exception::StorePageFault) => MapPermission::W,
+                _ => panic!("Unreachable in page fault handler!"),
+            };
+            let vma = &mut self.areas[vma_idx];
+            let vma_map_perm = vma.map_perm;
+            if vma_map_perm.contains(required_perm) { // legal page fault
+                vma.map_one(&mut self.page_table, va.floor());
+                return Ok(());
+            } else {
+                return Err(());
+            }
+        }
+        Err(())
+    }
+
 
 }
 

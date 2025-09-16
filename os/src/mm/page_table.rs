@@ -112,9 +112,12 @@ impl PageTable {
     }
 
     pub fn unmap(&mut self, vpn: VirtPageNum) {
-        let pte = self.find_pte(vpn).unwrap();
-        assert!(pte.is_valid(), "vpn: {:?} is invalid before unmapping!", vpn);
-        *pte = PageTableEntry::empty();
+        if let Some(pte) = self.find_pte(vpn) {
+            if pte.is_valid() {
+                *pte = PageTableEntry::empty();
+            }
+            //assert!(pte.is_valid(), "vpn: {:?} is invalid before unmapping!", vpn);
+        }
     }
 
     /// create a new PageTable based on a root_ppn(stored in satp)

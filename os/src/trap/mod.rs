@@ -3,7 +3,8 @@ pub mod context;
 use core::arch::{global_asm, asm};
 use riscv::register::{stvec, utvec::TrapMode, scause ,scause::*, stval, sie};
 pub use context::TrapContext;
-use crate::task::{current_user_token, current_trap_cx, exit_current_and_run_next, kernel_time_end, kernel_time_start, suspend_current_and_run_next };
+use crate::task::*;
+use crate::mm::*;
 use crate::timer::set_next_trigger;
 use crate::{println};
 use crate::syscall::syscall;
@@ -76,13 +77,24 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
             cx.x[10] = syscall(cx.x[17], [cx.x[10], cx.x[11], cx.x[12]]) as usize;
         }
         Trap::Exception(Exception::StoreFault) 
-        | Trap::Exception(Exception::StorePageFault) 
-        | Trap::Exception(Exception::LoadFault) 
-        | Trap::Exception(Exception::LoadPageFault) => {
-            println!("[kernel] PageFault in application, kernel killed it.");
+        | Trap::Exception(Exception::LoadFault)  => {
+            println!("[kernel] Access Fault in application, kernel killed it.");
             //panic!("[kernel] Cannot continue!");
             exit_current_and_run_next();
             //run_next_app();
+        }
+        Trap::Exception(Exception::StorePageFault) 
+        | Trap::Exception(Exception::LoadPageFault)
+        | Trap::Exception(Exception::InstructionPageFault) => {
+            // into page fault handler
+            let page_fault_handle_result = current_task_page_fault_handler(stval.into(), scause);
+            match page_fault_handle_result {
+                Ok(()) => {/* do nothing */}
+                Err(()) => {
+                    println!("[kernel] Page Fault in application, kernel killed it.");
+                    exit_current_and_run_next();
+                }
+            }
         }
         Trap::Exception(Exception::IllegalInstruction) => {
             println!("[kernel] IllegalInstruction in application, kernel killed it.");

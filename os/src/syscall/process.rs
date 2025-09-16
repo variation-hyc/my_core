@@ -50,15 +50,15 @@ pub fn sys_task_info(info: *mut TaskInfo) -> isize {
 
 pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
     if VirtAddr(start).page_offset() != 0 {
-        error!("Start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
+        error!("[SYSCALL mmap]   Start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
         return -1;
     } 
     if prot & !0x7 != 0 {
-        error!("The rest bits of prot: {:#x} are not 0", prot);
+        error!("[SYSCALL mmap]   The rest bits of prot: {:#x} are not 0", prot);
         return -1;
     } 
     if prot & 0x7 == 0 {
-        error!("All bits of prot: {:#x} are 0, it is meaningless", prot);
+        error!("[SYSCALL mmap]   All bits of prot: {:#x} are 0, it is meaningless", prot);
         return -1;
     }
     let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
@@ -71,9 +71,9 @@ pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
         Ok(()) => {return 0}
         Err(err_code) => {
             if err_code == 0 {
-                error!("Memory used up!");
+                error!("[SYSCALL mmap]   Memory used up!");
             } else {
-                error!("This area is already been mapped!");
+                error!("[SYSCALL mmap]   This area is already been mapped!");
             }
             return -1;
         }
@@ -82,7 +82,7 @@ pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
 
 pub fn sys_munmap(start: usize, len: usize) -> isize {
     if VirtAddr(start).page_offset() != 0 {
-        error!("start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
+        error!("[SYSCALL munmap]   start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
         return -1;
     } 
     let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
@@ -92,7 +92,7 @@ pub fn sys_munmap(start: usize, len: usize) -> isize {
     match munmap_result {
         Ok(()) => {return 0;}
         Err(()) => {
-            error!("illegal vpn range in munmap: start {:?}, end {:?}", start_vpn, end_vpn);
+            error!("[SYSCALL munmap]   illegal vpn range in munmap: start {:?}, end {:?}", start_vpn, end_vpn);
             return -1;
         }
     }

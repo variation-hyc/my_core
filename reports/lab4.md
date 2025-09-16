@@ -33,7 +33,6 @@ pub fn init_heap() {
 18. 为什么分页开启后内核也必须用虚拟地址？
 19. 页表自映射的原理：
 
-## 1 课后练习
 ## 2 实验练习
 ### 重写 `sys_get_time`
 先看一看原来的代码：
@@ -181,5 +180,197 @@ pub fn push_map_area(start_va: VirtAddr, end_va: VirtAddr, map_perm: MapPermissi
 最后也是顺利通过了 `mmap` 相关的四个测试样例：![mmap_test](pics/4-3.png)
 接下来要实现 `munmap`。`munmap` 看上去很简单，不就是调用 `MapArea` 的 `unmap` 方法吗？然而，除了要解除映射之外，还要维护当前任务的 `memory_set` 中的 `MapArea` 列表。我们想要去除的区域，可能会与已有的若干个 `MapArea` 交叠，需要依次剔除每一个交叠部分，并且根据剩下的情况重新构建 `MapArea` 列表。交叠部分分为三种情况：1. 刚好与 `MapArea` 一致。直接从列表中剔除即可。2. 与 `MapArea` 的某一端重叠。修改此 `MapArea` 的范围即可。3. 在此 `MapArea` 的中间挖掉了一块。这种情况最复杂，会产生两个新的 `MapArea`。在某些运用场景下（例如管理庞大的数据库），为了高效地支持如此复杂的删除和插入操作，需要用优良的数据结构（例如红黑树）来管理各个 `MapArea`。然而对于我们这个玩具操作系统，用 Vec 就好了，并不会对性能带来很大影响。再者，大佬 Knuth 有一句名言：“过早的优化是万恶之源”，我非常认可，所以暂且不考虑用红黑树管理的事，先老老实实实现基本功能吧。
 
+为了实现良好的抽象和易用的借口，我打算在 `mm::MemorySet` 中实现 `munmap` 方法，因为在这个域中我们可以获得页表和全局的 `MapArea` 分布。我们要 unmap 的区域可能与多个 `MapArea` 有交叠，我们需要将这些 `MapArea` 找出来，然后分别处理。为此，我实现了一个 `locate_sub_range` 方法，它返回了一个 `Vec`，用于记录与 unmap 区域交叠的 `MapArea` 在 `MemorySet::area: Vec<MapArea>` 中的序号。特别的，如果返回值为空的 `Vec`，说明 unmap 的范围不合法（存在未映射的区域）。以下是 `locate_sub_range` 的代码：
+```rust
+// mm/memory_set.rs
+
+impl MemorySet {
+    /// Locate which map areas a vpn range belongs to.
+    /// if range is illegal (e.g. cannot be fully covered), 
+    /// then returns an empty Vec.
+    pub fn locate_sub_range(&self, range: VPNRange) -> Vec<usize> {
+        let mut start = range.get_start();
+        let end = range.get_end();
+        let mut result: Vec<usize> = Vec::new();
+        for i in 0..self.areas.len() {
+            if start >= end {
+                break;
+            }
+            let r = self.areas[i].vpn_range;
+            if r.cover(start){ // 自己为 VPNRange 定义了一个 cover 方法
+                result.push(i);
+                start = r.get_end();
+            }
+        }
+        if start < end {
+            Vec::new()
+        }else{
+            result
+        }
+    }
+}
+```
+接下来分别处理每个与 unmap 区域有交叠的 `MapArea`，具体来讲，交叠有三种情况：
+1. 覆盖了 `MapArea` 的左半边，即：
+```
+原 MapArea:  [   A   |   B   ]
+munmap:      [---A---]
+结果:                [   B   ]
+```
+需要将原 `MapArea` 替换为 B，并且将 A 部分 unmap 掉。
+2. 覆盖了 `MapArea` 的右半边，即：
+```
+原 MapArea:  [   A   |   B   ]
+munmap:              [---B---]
+结果:        [   A   ]
+```
+需要将原 `MapArea` 替换为 A，并且将 B 部分 unmap 掉。
+3. 在中间挖掉一块，即：
+```
+原 MapArea:  [   A   |   B   |   C   ]
+munmap:              [---B---]
+结果:         [   A   ]   +   [   C   ]
+```
+需要将原 `MapArea` 替换为 A，并且将 B 部分 unmap 掉，然后在列表中插入 C。
+在此的过程中，要很小心地处理 `MapArea` 地生命周期和所有权问题：我们采用了 RAII 思想，物理帧的释放和 `MapArea::BTreeMap<VirtPageNum, FrameTracker>` 中的 `FrameTracker` 生命周期绑定在一起。在分割 `MapArea` 的时候（比如原来的 `MapArea` 被砍掉左边，还剩右边），不能先释放原来的 `BTreeMap` 键值对，然后复制到新的 `MapArea` 中，否则我们原本想保留的物理帧就会在这一过程中被释放。我们应该做的是所有权的转移，延长生命周期，直到我们想释放的时候为止。为此，我为 `MapArea` 实现了一个 `split_off` 方法，如下：
+```rust
+// mm/memory_set.rs
+impl MapArea {
+    /// split off a MapArea by split_vpn.
+    /// returns the second half, and the origin MapArea is set to be the first half. 
+    pub fn split_off(&mut self, split_vpn: VirtPageNum) -> Self {
+        let map_type = self.map_type;
+        let map_perm = self.map_perm;
+        let split_data_frames = self.data_frames.split_off(&split_vpn); // <=== 这一过程没有释放，只有所有权的转移
+        let split_map_area = Self {
+            vpn_range: VPNRange::new(split_vpn, self.vpn_range.get_end()),
+            data_frames: split_data_frames,
+            map_type,
+            map_perm,
+        };
+        self.vpn_range = VPNRange::new(self.vpn_range.get_start(), split_vpn);
+        split_map_area
+    }
+}
+```
+现在万事具备，可以完成 `MemorySet::munmap` 的逻辑了，值得一提的是，为了避免 `Vec` 的插入和删除操作带来的序号变化，我采用了经典的反序遍历。其他的一些细节见注释：
+```rust
+impl MemorySet {
+    pub fn munmap(&mut self, start_vpn: VirtPageNum, end_vpn: VirtPageNum) -> Result<(), ()>{
+        let vpn_range = VPNRange::new(start_vpn, end_vpn);
+        let locatoin = self.locate_sub_range(vpn_range);
+        if locatoin.is_empty() { // <=== 非法的 unmap 范围！
+            return Err(());
+        }
+        for &idx in locatoin.iter().rev() { // <=== 反序遍历
+            let area = &mut self.areas[idx];
+            let area_start_vpn = area.vpn_range.get_start();
+            let area_end_vpn = area.vpn_range.get_end();
+            match (start_vpn <= area_start_vpn, area_end_vpn <= end_vpn) {
+                (true, true) => {// just delete all
+                    let mut area_to_remove = self.areas.remove(idx);
+                    area_to_remove.unmap(&mut self.page_table);
+                }
+                (true, false) => {// delete second half
+                    let new_area = area.split_off(end_vpn);
+                    area.unmap(&mut self.page_table);
+                    *area = new_area;
+                }
+                (false, true) => {// delete first half
+                    let mut delete_area = area.split_off(start_vpn);
+                    delete_area.unmap(&mut self.page_table);
+                }
+                (false, false) => {// map area is divided into 3 parts: first half, middle(should be deleted), second half
+                    let area_after = area.split_off(end_vpn);
+                    let mut area_to_unmap = area.split_off(start_vpn);
+                    area_to_unmap.unmap(&mut self.page_table);
+                    self.areas.insert(idx + 1, area_after);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+```
+接下来就是在 `task/mod.rs` 中实现一个 `current_task_munmap`，作为 `sys_munmap` 需要的接口：
+```rust
+// task/mod.rs
+
+/// do munmap for current task
+pub fn current_task_munmap(start_vpn: VirtPageNum, end_vpn: VirtPageNum) -> Result<(), ()> {
+    let mut inner = TASK_MANAGER.inner.exclusive_access();
+    let cur = inner.current_task;
+    inner.tasks[cur].memory_set.munmap(start_vpn, end_vpn)
+}
+```
+`sys_munmap` 的实现就呼之欲出了：
+```rust
+// syscall/process.rs
+
+pub fn sys_munmap(start: usize, len: usize) -> isize {
+    if VirtAddr(start).page_offset() != 0 {
+        error!("[SYSCALL munmap]   start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
+        return -1;
+    } 
+    let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
+    let start_vpn: VirtPageNum = VirtAddr(start).into();
+    let end_vpn: VirtPageNum = (start_vpn.0 + step).into();
+    let munmap_result = current_task_munmap(start_vpn, end_vpn);
+    match munmap_result {
+        Ok(()) => {return 0;}
+        Err(()) => {
+            error!("[SYSCALL munmap]   illegal vpn range in munmap: start {:?}, end {:?}", start_vpn, end_vpn);
+            return -1;
+        }
+    }
+}
+```
+做完 `sys_munmap` 之后，我意识到 `sys_mmap` 插入新的 `MapArea` 需要保证整个列表有序，也就是说需要计算插入位置，为此我实现了 `MemorySet::locate_extern_range` 方法：
+```rust
+// mm/memory_set.rs
+
+impl MemorySet {
+    /// Locate the position where a new map area should be inserted.
+    /// return None if the new map area overlaps with the old ones.
+    pub fn locate_extern_range(&self, range: VPNRange) -> Option<usize> {
+        let start = range.get_start();
+        let end = range.get_end();
+        for i in (0..self.areas.len()).rev() {
+            let e = self.areas[i].vpn_range.get_end();
+            let mut pre_s =  VirtPageNum(MAX_VPN);
+            if i < self.areas.len() - 1 {
+                pre_s = self.areas[i + 1].vpn_range.get_start();
+            }
+            if e <= start && pre_s >= end{
+                return Some(i + 1);
+            }
+            if e <= start && pre_s < end {
+                return None;
+            }
+        }
+        Some(0)
+    }
+}
+```
+然后对 `MemorySet::push` 方法做了修改：
+```rust
+// mm/memory_set.rs
+impl MemorySet {
+    /// push a new map area into mem set, and insert inital data by choice
+    fn push(&mut self, mut map_area: MapArea, data: Option<&[u8]>) {
+        map_area.map(&mut self.page_table);
+        if let Some(data) = data {
+            map_area.copy_data(&mut self.page_table, data);
+        }
+        let vpn_range = map_area.vpn_range;
+        let idx = self.locate_extern_range(vpn_range).unwrap();
+        self.areas.insert(idx, map_area);
+        //self.areas.push(map_area);
+    }
+}
+```
+我对 `sys_mmap` 也做了一些修改，具体情况见源码，不再赘述，最后附上一张结果图：![lab4_result](pics/4-4.png)
 
 
+## 1 课后练习
+3. 扩展内核，支持基于缺页异常机制，具有 Lazy 策略的按需分页机制。

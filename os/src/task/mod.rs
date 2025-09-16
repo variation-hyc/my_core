@@ -8,6 +8,7 @@ use core::{task, time};
 use alloc::vec::Vec;
 use log::*;
 use lazy_static::lazy_static;
+use riscv::register::{scause::*};
 
 use crate::mm::*;
 use crate::sync::up::UPSafeCell;
@@ -294,8 +295,8 @@ pub unsafe extern "C" fn switch_cost(cx: usize) -> usize {
 pub fn count_syscall_times(syscall_id:usize) {
     TASK_MANAGER.count_syscall_times(syscall_id);
 }
-
 */
+
 pub fn get_task_info(info: *mut TaskInfo) -> isize {
     TASK_MANAGER.get_task_info(info)
 }
@@ -305,20 +306,28 @@ pub fn current_user_token() -> usize {
     TASK_MANAGER.get_current_token()
 }
 
+/// Get current task's TrapContext.
 pub fn current_trap_cx() -> &'static mut TrapContext {
     TASK_MANAGER.get_current_trap_cx()
 }
 
-/// do mmap for current task
+/// Do mmap for current task.
 pub fn current_task_mmap(start_vpn: VirtPageNum, end_vpn: VirtPageNum, map_perm: MapPermission) -> Result<(), usize> {
     let mut inner = TASK_MANAGER.inner.exclusive_access();
     let cur = inner.current_task;
     inner.tasks[cur].memory_set.mmap(start_vpn, end_vpn, map_perm)
 }
 
-/// do munmap for current task
+/// Do munmap for current task.
 pub fn current_task_munmap(start_vpn: VirtPageNum, end_vpn: VirtPageNum) -> Result<(), ()> {
     let mut inner = TASK_MANAGER.inner.exclusive_access();
     let cur = inner.current_task;
     inner.tasks[cur].memory_set.munmap(start_vpn, end_vpn)
+}
+
+/// Handle current task's page fault.
+pub fn current_task_page_fault_handler(va: VirtAddr, cause: Scause) -> Result<(), ()> {
+    let mut inner = TASK_MANAGER.inner.exclusive_access();
+    let cur = inner.current_task;
+    inner.tasks[cur].memory_set.page_fault_handler(va, cause)
 }
