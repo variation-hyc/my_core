@@ -63,12 +63,12 @@ pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
     }
     let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
     let start_vpn: VirtPageNum = VirtAddr(start).into();
-    let end_vpn: VirtPageNum = (start_vpn.0 + step).into();
+    //let end_vpn: VirtPageNum = (start_vpn.0 + step).into();
     let map_perm = MapPermission::from_bits_truncate((prot << 1) as u8)
         | MapPermission::U;
-    let result = current_task_mmap(start_vpn, end_vpn, map_perm);
+    let result = current_task_mmap(start_vpn, step, map_perm);
     match result {
-        Ok(()) => {return 0}
+        Ok(ptr) => {return ptr as isize;}
         Err(err_code) => {
             if err_code == 0 {
                 error!("[SYSCALL mmap]   Memory used up!");
@@ -97,3 +97,4 @@ pub fn sys_munmap(start: usize, len: usize) -> isize {
         }
     }
 }
+

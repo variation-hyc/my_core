@@ -4,7 +4,7 @@ use crate::mm::address::{PhysPageNum, VirtAddr};
 use crate::mm::memory_set::{MemorySet, MapPermission, kernel_stack_position};
 use crate::task::context::TaskContext;
 use crate::trap::{trap_handler, TrapContext};
-use crate::config::*;
+use crate::{config::*, println};
 #[derive(Copy, Clone, PartialEq)]
 pub enum TaskStatus {
     UnInit, // 未初始化
@@ -36,6 +36,7 @@ impl TaskControlBlock {
     }
 
     pub fn new(elf_data: &[u8], app_id: usize) -> Self {
+        println!("========== APP ID: {} ==========", app_id);
         let (memory_set, user_sp, entry_point) = MemorySet::from_elf(elf_data);
         let trap_cx_ppn = memory_set
                 .translate(VirtAddr::from(TRAP_CONTEXT_BASE).into())

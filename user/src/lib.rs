@@ -1,12 +1,18 @@
+#![feature(alloc_error_handler)]
 #![feature(linkage)]
 #![no_std]
+#![allow(unused)]
 
 #[macro_use]
 pub mod console;
 pub mod syscall;
+pub mod heap;
+pub mod allocator;
 mod lang_items;
 pub use syscall::*;
 pub use console::{STDIN, STDOUT};
+extern crate alloc;
+pub use alloc::{vec, vec::Vec};
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.entry")]
@@ -102,7 +108,12 @@ pub fn task_info(info: &mut TaskInfo) -> isize {
 }
 
 pub fn mmap(start: usize, len: usize, prot: usize) -> isize {
-    sys_mmap(start, len, prot)
+    let result = sys_mmap(start, len, prot);
+    if result == -1 {
+        -1
+    }else {
+        0
+    }
 }
 
 pub fn munmap(start: usize, len: usize) -> isize {

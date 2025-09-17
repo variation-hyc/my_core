@@ -7,6 +7,7 @@ edition = "2024"
 sbi-rt = { version = "0.0.2", features = ["legacy"] }
 riscv = "0.10"
 log = "0.4"
+buddy_system_allocator = "0.6"
 
 [profile.release]
 debug = true

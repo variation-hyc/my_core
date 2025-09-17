@@ -62,6 +62,23 @@ impl MapArea {
         split_map_area
     }
 
+    /// Append VMA to a new end.
+    pub fn append_to(&mut self, page_table: &mut PageTable, new_end_vpn: VirtPageNum) {
+        let start_vpn = self.vpn_range.get_start();
+        let end_vpn = self.vpn_range.get_end();
+        let range = VPNRange::new(start_vpn, new_end_vpn);
+    }
+
+    /// Shrink VMA to a new end.
+    pub fn shrink_to(&mut self, page_table: &mut PageTable , new_end_vpn: VirtPageNum) {
+        let start_vpn = self.vpn_range.get_start();
+        let end_vpn = self.vpn_range.get_end();
+        for vpn in VPNRange::new(new_end_vpn, end_vpn) {
+            self.unmap_one(page_table, vpn);
+        }
+        self.vpn_range = VPNRange::new(start_vpn, new_end_vpn);
+    }
+
     /// decide the vpn's ppn(if Identical, ppn = vpn; if Framed, frame_alloc), and map them.
     pub fn map_one(&mut self, page_table: &mut PageTable, vpn: VirtPageNum) {
         let ppn: PhysPageNum;
@@ -147,6 +164,8 @@ bitflags ! {
 pub struct MemorySet {
     page_table: PageTable,
     areas: Vec<MapArea>,
+    brk: VirtAddr,
+    heap_bottom: VirtAddr,
 }
 
 unsafe extern "C" {
@@ -167,6 +186,8 @@ impl MemorySet {
         Self {
             page_table: PageTable::new(),
             areas: Vec::new(),
+            brk: VirtAddr(0),
+            heap_bottom: VirtAddr(0),
         }
     }
 
@@ -293,15 +314,13 @@ impl MemorySet {
                 );
             }
         }
+        // set heap_bottom and brk
+        memory_set.heap_bottom = max_end_vpn.into();
+        memory_set.brk = max_end_vpn.into();
         // map user stack with U flags
-        let max_end_va: VirtAddr = max_end_vpn.into();
-        let mut user_stack_bottom: usize = max_end_va.into();
-        // guard page
-        user_stack_bottom += PAGE_SIZE;
-        let user_stack_top = user_stack_bottom + USER_STACK_SIZE;
         memory_set.push(MapArea::new(
-            user_stack_bottom.into(),
-            user_stack_top.into(),
+            USER_STACK_BOTTOM.into(),
+            USER_STACK_TOP.into(),
             MapType::Framed,
             MapPermission::R | MapPermission::W | MapPermission::U,
         ), None);
@@ -312,7 +331,8 @@ impl MemorySet {
             MapType::Framed,
             MapPermission::R | MapPermission::W,
         ), None);
-        (memory_set, user_stack_top, elf.header.pt2.entry_point() as usize)
+        memory_set.display_vma_layout();
+        (memory_set, USER_STACK_TOP, elf.header.pt2.entry_point() as usize)
     }
 
     /// enable paging
@@ -364,6 +384,9 @@ impl MemorySet {
     pub fn locate_extern_range(&self, range: VPNRange) -> Option<usize> {
         let start = range.get_start();
         let end = range.get_end();
+        if self.areas.len() == 0{
+            return Some(0);
+        }
         for i in (0..self.areas.len()).rev() {
             let e = self.areas[i].vpn_range.get_end();
             let mut pre_s =  VirtPageNum(MAX_VPN);
@@ -377,7 +400,7 @@ impl MemorySet {
                 return None;
             }
         }
-        Some(0)
+        None
     }
 
     /// Locate which map areas a vpn range belongs to.
@@ -404,19 +427,44 @@ impl MemorySet {
         }
     }
 
+    pub fn find_empty_range(&self, len: usize) -> Option<VPNRange> {
+        let mut pre_e =  VirtPageNum(MAX_VPN);
+        for vma in self.areas.iter(){
+            let s = vma.vpn_range.get_start();
+            let e = vma.vpn_range.get_end();
+            if s.0 >= pre_e.0 + len{
+                return Some(VPNRange::new(pre_e, VirtPageNum(pre_e.0 + len)));
+            }
+            pre_e = e;
+        }
+        if MAX_VPN - pre_e.0 >= len {
+            Some(VPNRange::new(pre_e, VirtPageNum(pre_e.0 + len)))
+        } else {
+            None
+        }
+    }
+
     /// Create a new framed VMA.
-    pub fn mmap(&mut self, start_vpn: VirtPageNum, end_vpn: VirtPageNum, map_perm: MapPermission) -> Result<(), usize> {
-        if end_vpn.0 - start_vpn.0 > res_mem() { // memory used up
+    pub fn mmap(&mut self, start_vpn: VirtPageNum, pages: usize, map_perm: MapPermission) -> Result<usize, usize> {
+        if pages > res_mem() { // physical memory used up
             return Err(0);
         }
-        let range = VPNRange::new(start_vpn, end_vpn);
+        let mut range = VPNRange::new(start_vpn, VirtPageNum(start_vpn.0 + pages));
+        if start_vpn.0 == 0 { // find a suitable area
+            if let Some(ok_range) = self.find_empty_range(pages) {
+                range = ok_range;
+                //println!("range: {:?} to {:?}", range.get_start(), range.get_end());
+            }else{
+                return Err(1);
+            }
+        }
         if let Some(idx) = self.locate_extern_range(range) {
-            let start_va: VirtAddr = start_vpn.into();
-            let end_va: VirtAddr = end_vpn.into();
+            let start_va: VirtAddr = range.get_start().into();
+            let end_va: VirtAddr = range.get_end().into();
             let vma = MapArea::new(start_va, end_va, MapType::Framed, map_perm);
             self.push_bare(vma, idx);
             //self.insert_framed_area(start_va, end_va, map_perm);
-            Ok(())
+            Ok(start_va.into())
         }else {
             Err(1)
         }
@@ -470,7 +518,7 @@ impl MemorySet {
             let vma = &mut self.areas[vma_idx];
             let vma_map_perm = vma.map_perm;
             if vma_map_perm.contains(required_perm) { // legal page fault
-                warn!("legal page fault!");
+                //warn!("legal page fault!");
                 vma.map_one(&mut self.page_table, va.floor());
                 return Ok(());
             } else {

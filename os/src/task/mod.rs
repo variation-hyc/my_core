@@ -312,10 +312,10 @@ pub fn current_trap_cx() -> &'static mut TrapContext {
 }
 
 /// Do mmap for current task.
-pub fn current_task_mmap(start_vpn: VirtPageNum, end_vpn: VirtPageNum, map_perm: MapPermission) -> Result<(), usize> {
+pub fn current_task_mmap(start_vpn: VirtPageNum, pages: usize, map_perm: MapPermission) -> Result<usize, usize> {
     let mut inner = TASK_MANAGER.inner.exclusive_access();
     let cur = inner.current_task;
-    inner.tasks[cur].memory_set.mmap(start_vpn, end_vpn, map_perm)
+    inner.tasks[cur].memory_set.mmap(start_vpn, pages, map_perm)
 }
 
 /// Do munmap for current task.
