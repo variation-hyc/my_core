@@ -373,10 +373,78 @@ impl MemorySet {
 
 
 ## 1 课后练习
-1. 略
-2. 放到最后做，因为这是非必须的功能，而且对 OS 的改动比较大。
+1. 略。
+2. 选择不做，因为这是非必须的功能，而且对 OS 的改动比较大。不过值得一提的是，单页表的性能一定更高，因为在用户态和内核态之间切换的时候，不需要更换页表，也不需要清空 TLB。但是这样做会增加安全风险，所以现代的操作系统都采用的是分离页表。
 3. 扩展内核，支持基于缺页异常机制，具有 Lazy 策略的按需分页机制。
-所谓 Lazy 策略，就是
+所谓 Lazy 策略，就是在申请内存时只在 MapArea 中记录，但是暂且不在页表中做映射，也不分配物理帧，等到真的打算用到到这个虚拟地址处的内存时，会触发 PageFault，但是内核并不会直接杀死任务，而是会根据 MapArea 的记录来判断这条地址是否合法，如果合法，则分配物理帧并在页表中映射，然后返回用户态；如果不合法，再杀死任务。现在来具体实现这个功能。我的做法跟前面类似，先在 `MemorySet` 中实现一个基本的 `page_fault_handler`，然后在 `task/mod.rs` 中进一步包装，最后供 `trap_handler` 使用。
+```rust
+// mm/memory_set.rs
+
+impl MemorySet {
+    /// Handle page fault.
+    pub fn page_fault_handler(&mut self, va: VirtAddr, cause: Scause) -> Result<(), ()> {
+        if let Some(vma_idx) = self.find_vma(va) {
+            let required_perm = match cause.cause() {
+                Trap::Exception(Exception::InstructionPageFault) => MapPermission::X,
+                Trap::Exception(Exception::LoadPageFault) => MapPermission::R,
+                Trap::Exception(Exception::StorePageFault) => MapPermission::W,
+                _ => panic!("Unreachable in page fault handler!"),
+            };
+            let vma = &mut self.areas[vma_idx];
+            let vma_map_perm = vma.map_perm;
+            if vma_map_perm.contains(required_perm) { // legal page fault
+                //warn!("legal page fault!");
+                vma.map_one(&mut self.page_table, va.floor());
+                return Ok(());
+            } else {
+                return Err(());
+            }
+        }
+        Err(())
+    }
+}
+
+// task/mod.rs
+
+/// Handle current task's page fault.
+pub fn current_task_page_fault_handler(va: VirtAddr, cause: Scause) -> Result<(), ()> {
+    let mut inner = TASK_MANAGER.inner.exclusive_access();
+    let cur = inner.current_task;
+    inner.tasks[cur].memory_set.page_fault_handler(va, cause)
+}
+
+// trap/mod.rs
+
+#[unsafe(no_mangle)]
+pub fn trap_handler(cx: &mut TrapContext) -> ! {
+    match scause.cause() {
+        // ...
+        Trap::Exception(Exception::StoreFault) 
+        | Trap::Exception(Exception::LoadFault)  => {
+            println!("[kernel] Access Fault in application, kernel killed it.");
+            //panic!("[kernel] Cannot continue!");
+            exit_current_and_run_next();
+            //run_next_app();
+        }
+        Trap::Exception(Exception::StorePageFault) 
+        | Trap::Exception(Exception::LoadPageFault)
+        | Trap::Exception(Exception::InstructionPageFault) => {
+            // into page fault handler
+            let page_fault_handle_result = current_task_page_fault_handler(stval.into(), scause);
+            match page_fault_handle_result {
+                Ok(()) => {/* do nothing */}
+                Err(()) => {
+                    println!("[kernel] Page Fault in application, kernel killed it.");
+                    exit_current_and_run_next();
+                }
+            }
+        }
+        // ...
+    }
+}
+```
+另外，为了配合这个机制，我稍微修改了之前 `MemorySet::mmap` 的实现，就是只申请 `MapArea`，并不 map（具体修改见源码）。
+现在我有了几乎完美的 `sys_mmap` 和 `sys_munmap`，我在此基础上实现了一个简易的用户堆，从而支持 Vec 的使用，具体代码见 `user/src/heap.rs` 和 `user/src/allocator.rs`。
 4. 应该在第五章实现了进程之后再实现 CoW，所以暂且跳过。
 5. 应该在第六章实现了文件系统之后再实现 swap in/out，跳过。
 6. 扩展内核，实现自映射机制。

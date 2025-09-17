@@ -6,11 +6,19 @@ use core::ptr::{null, null_mut};
 const NUM_LISTS: usize = 8; // 假设我们有8个空闲链表
 const MIN_BLOCK_SIZE: usize = 64; // 最小块大小
 const HEADER_SIZE: usize = core::mem::size_of::<Header>();
+const FOOTER_SIZE: usize = core::mem::size_of::<Footer>();
 // 内存块头部
 #[repr(C)]
-struct Header {
+pub struct Header {
    size: usize,
    is_free: bool, 
+}
+
+// 新增的尾部！
+#[repr(C)]
+struct Footer {
+    size: usize,
+    is_free: bool,
 }
 
 // 空闲块，头部后面紧跟着链表指针
@@ -22,13 +30,10 @@ struct FreeBlock {
     prev: *mut FreeBlock,
 }
 
-// 全局堆状态
 struct GlobalHeap {
-    // 链表的头指针现在是 *mut FreeBlock 类型
     free_lists: [*mut FreeBlock; NUM_LISTS],
 }
 
-// 全局堆实例 (在用户空间)
 static mut HEAP: GlobalHeap = GlobalHeap {
     free_lists: [null_mut(); NUM_LISTS],
 };
@@ -66,28 +71,62 @@ pub unsafe fn malloc(size: usize) -> *mut u8 {
     }
  }
 
-pub unsafe fn free_simple(ptr: *mut u8) {
+/// free a block, and try to merge with neighboring free block.
+pub unsafe fn free(ptr: *mut u8) {
     if ptr.is_null() { return; }
     unsafe {
-        // 1. 通过用户指针找到块头部
         let header_ptr = (ptr as *mut u8).sub(HEADER_SIZE) as *mut Header;
-    
-        // 2. 检查：这个块是否已经被释放了？(避免二次释放)
-        if (*header_ptr).is_free {
-            // 在这里可以 panic! 或者打印一个错误
-            // panic!("Double free detected!");
-            return;
+        let size = (*header_ptr).size;
+        let mut current_block_start = header_ptr as *mut u8;
+        let next_block_header_ptr = (header_ptr as *mut u8).add(size) as *mut Header;
+        if (*next_block_header_ptr).is_free {
+            let next_block_size = (*next_block_header_ptr).size;
+            remove_block_from_free_list(next_block_header_ptr);
+            (*header_ptr).size += next_block_size;
         }
-        
-        // 3. 标记为空闲
-        (*header_ptr).is_free = true;
-    
-        // 4. 将这个块直接添加到空闲链表
-        add_block_to_free_list(header_ptr);
+        let prev_block_footer_ptr = (header_ptr as *mut u8).sub(FOOTER_SIZE) as *mut Footer;
+        if (*prev_block_footer_ptr).is_free {
+            let prev_block_size = (*prev_block_footer_ptr).size;
+            let prev_block_header_ptr = (header_ptr as *mut u8).sub(prev_block_size) as *mut Header;
+            remove_block_from_free_list(prev_block_header_ptr);
+            (*prev_block_header_ptr).size += (*header_ptr).size;
+            current_block_start = prev_block_header_ptr as *mut u8;
+        }
+        let final_header_ptr = current_block_start as *mut Header;
+        let final_size = (*final_header_ptr).size;
+        (*final_header_ptr).is_free = true;
+        let final_footer_ptr = (current_block_start as *mut u8)
+            .add(final_size)
+            .sub(FOOTER_SIZE) as *mut Footer;
+        (*final_footer_ptr).size = final_size;
+        (*final_footer_ptr).is_free = true;
+        add_block_to_free_list(final_header_ptr);
     }
 }
 
-/// 根据块大小计算它应该属于哪个空闲链表
+pub unsafe fn remove_block_from_free_list(block_header_ptr: *mut Header) {
+    unsafe {
+        assert!((*block_header_ptr).is_free, "Attempted to remove a non-free block from free list");
+        let block_ptr = block_header_ptr as *mut FreeBlock;
+        let block = &*block_ptr;
+        let prev_ptr = block.prev;
+        let next_ptr = block.next;
+        if !prev_ptr.is_null() {
+            (*prev_ptr).next = next_ptr;
+        } else {
+            let list_index = get_list_index(block.header.size);
+            assert_eq!(HEAP.free_lists[list_index], block_ptr, "Block is not the head of its list");
+            HEAP.free_lists[list_index] = next_ptr;
+        }
+        if !next_ptr.is_null() {
+            (*next_ptr).prev = prev_ptr;
+        }
+
+        (*block_ptr).next = null_mut();
+        (*block_ptr).prev = null_mut();
+    }
+}
+
 fn get_list_index(mut size: usize) -> usize {
     // 一个简单的基于 2 的幂的分类
     // 16 -> 0, 32 -> 1, 64 -> 2, ...
@@ -184,7 +223,6 @@ unsafe fn find_free_block(start_idx: usize, required_size: usize) -> Option<*mut
 const PAGE_SIZE: usize = 4096;
 const DEFAULT_ARENA_SIZE: usize = 32 * PAGE_SIZE;
 
-// 一个简单的向上对齐辅助函数
 fn align_up(addr: usize, align: usize) -> usize {
     (addr + align - 1) & !(align - 1)
 }

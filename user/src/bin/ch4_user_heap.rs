@@ -13,6 +13,10 @@ fn main() -> i32 {
     v.push(10);
     v.push(20);
     v.push(30);
+    v.pop();
+    v.pop();
+    v.push(40);
+    v.push(50);
     println!("Vec content: {:?}", v);
     println!("Vec length: {}, capacity: {}", v.len(), v.capacity());
     println!("User heap test OK!");
