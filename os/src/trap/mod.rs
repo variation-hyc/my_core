@@ -65,23 +65,33 @@ pub fn trap_return() -> ! {
 
 #[unsafe(no_mangle)]
 pub fn trap_handler(cx: &mut TrapContext) -> ! {
-    kernel_time_start();
+    //kernel_time_start();
     set_kernel_trap_entry();
-    let cx = current_trap_cx(); 
     let scause = scause::read();
     let stval = stval::read();
     match scause.cause() {
         Trap::Exception(Exception::UserEnvCall) => {
-            //count_syscall_times(cx.x[17]);
+            /*
+            count_syscall_times(cx.x[17]);
+             */
+            let mut cx = current_trap_cx(); 
             cx.sepc += 4;
-            cx.x[10] = syscall(cx.x[17], [cx.x[10], cx.x[11], cx.x[12]]) as usize;
+            let result = syscall(cx.x[17], [cx.x[10], cx.x[11], cx.x[12]]) as usize;
+            // cx is changed during sys_exec!
+            cx = current_trap_cx();
+            cx.x[10] = result;
         }
         Trap::Exception(Exception::StoreFault) 
-        | Trap::Exception(Exception::LoadFault)  => {
-            println!("[kernel] Access Fault in application, kernel killed it.");
-            //panic!("[kernel] Cannot continue!");
-            exit_current_and_run_next();
-            //run_next_app();
+        | Trap::Exception(Exception::LoadFault) 
+        | Trap::Exception(Exception::InstructionFault) => {
+            println!(
+                "[kernel] {:?} in application, bad addr = {:#x}, bad instruction = {:#x}, core dumped.",
+                scause.cause(),
+                stval,
+                current_trap_cx().sepc,
+            );
+            // page fault exit code.
+            exit_current_and_run_next(-2);
         }
         Trap::Exception(Exception::StorePageFault) 
         | Trap::Exception(Exception::LoadPageFault)
@@ -91,16 +101,20 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
             match page_fault_handle_result {
                 Ok(()) => {/* do nothing */}
                 Err(()) => {
-                    println!("[kernel] Page Fault in application, kernel killed it.");
-                    exit_current_and_run_next();
+                    println!(
+                        "[kernel] {:?} in application, bad addr = {:#x}, bad instruction = {:#x}, core dumped.",
+                        scause.cause(),
+                        stval,
+                        current_trap_cx().sepc,
+                    );
+                    exit_current_and_run_next(-2);
                 }
             }
         }
         Trap::Exception(Exception::IllegalInstruction) => {
             println!("[kernel] IllegalInstruction in application, kernel killed it.");
-            //panic!("[kernel] Cannot continue!");
-            exit_current_and_run_next();
-            //run_next_app();
+            // illegal instruction exit code.
+            exit_current_and_run_next(-3);
         }
         Trap::Interrupt(Interrupt::SupervisorTimer) => {
             set_next_trigger();
@@ -110,7 +124,7 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
             panic!("Unsupported trap {:?}, stval = {:#x}!", scause.cause(), stval);
         }
     }   
-    kernel_time_end();     
+    //kernel_time_end();     
     trap_return();
 }
 

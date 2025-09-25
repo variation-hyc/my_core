@@ -26,12 +26,11 @@ pub fn init_heap() {
 11. 疑问：`mm/memory_set` 中的 `MapArea` 结构体中的 `data_frames` 成员有什么用？看起来是一个储存虚拟地址和 `FrameTracker` 组成的键值对的 `BTreeMap`，可是 `page_table` 已经记录了相应的映射啊，为什么还需要 `data_frames` 呢？因为调用 `unmap_one` 和 `unmap` 方法时，会删除相应的键值对，`FrameTracker` 会自动调用 `drop` 方法，将其关联的物理页的内存释放，这样就使得内存释放非常方便。
 12. `__all_traps` 的地址是怎样被设置为 `TRAMPOLINE` 的？首先，在 `src/trap/trap.S` 中，将 `__all_traps` 和 `__restore` 的代码标识为 `.text.trampoline` 段，然后在 `src/linker.ld` 中将 `.text.trampoline` 段加入 `.text` 段。这样这段代码就被加载到了物理内存中我们希望的地方。在 `MemorySet` 的 `new_kernel` 方法中，首先调用 `map_trampoline` 方法，将 `.text.trampoline` 段关联到 `TRAMPOLINE` 这个虚拟地址处（一个页面的大小），然后使用 `MemorySet` 的 `push` 方法，将代表 `.text` 段的若干个 `MapArea` 加入到其中，这样就完成了记录。值得注意的是，`push` 方法的第二个参数 `data` 被设置为了 `None`（不同于加载应用程序时的做法），但是这并不代表这部分没有数据，实际上，在内核的二进制文件被加载到 QEMU 上时，这些数据就已经在物理内存中了，我们要做的只是和虚拟地址关联起来而已。
 13. 堆分为内核堆和用户堆，内核堆的空间本质是我们在 `mm/heap_allocator.rs` 中定义的 `HEAP_SPACE`，位于内核的 `.bss` 段上，由 `HEAP_ALLOCATOR` 管理；而用户堆只是虚拟地址空间中的一个抽象，其内存本质上属于 `FRAME_ALLOCATOR` 关联的一段空间（从 `ekernel` 到 `MEMORY_END`）。
-14. 
-15. 到底为什么 `__all_traps` 中要使用 `jr` 指令跳转到 `trap_handler`，而不能使用 `call trap_handler`？
-16. 内核地址空间的映射是恒等映射，为什么？
-17. 熔断漏洞是什么？
-18. 为什么分页开启后内核也必须用虚拟地址？
-19. 页表自映射的原理：
+14. 到底为什么 `__all_traps` 中要使用 `jr` 指令跳转到 `trap_handler`，而不能使用 `call trap_handler`？
+15. 内核地址空间的映射是恒等映射，为什么？
+16. 熔断漏洞是什么？
+17. 为什么分页开启后内核也必须用虚拟地址？
+18. 页表自映射的原理：
 
 ## 2 实验练习
 ### 重写 `sys_get_time`

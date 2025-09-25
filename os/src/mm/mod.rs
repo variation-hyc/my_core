@@ -8,6 +8,9 @@ pub use frame_allocator::*;
 pub use memory_set::*;
 pub use page_table::*;
 pub use address::*;
+
+use riscv::register::scause::Scause;
+use crate::task::{current_task};
 use crate::config::*;
 use log::*;
 
@@ -28,35 +31,24 @@ pub fn copy_data_to_user(ptr: * const u8, token: usize, data: &[u8]){
         start += dst_len;
     }
 }
-/*
-pub fn copy_data_to_user(addr: usize, page_table: PageTable, data: &[u8]) {
-    let len = data.len();
-    let mut va: VirtAddr = addr.into(); 
-    let mut va_end = VirtAddr(va.0 + len);
-    let mut start_vpn  = va.floor();
-    let mut end_vpn = VirtPageNum(start_vpn.0 + 1);
-    let mut start: usize = 0;
-    loop {
-        let mut start_va: VirtAddr = start_vpn.into();
-        let mut end_va: VirtAddr = end_vpn.into();
-        if start_va >= va_end {
-            break;
-        }
-        let mut left_bound = start_va.max(va).page_offset();
-        let mut right_bound = (end_va).min(va_end).page_offset();
-        if right_bound == 0 {
-            right_bound = PAGE_SIZE;
-        }
-        let dst = &mut page_table.translate(start_vpn)
-            .unwrap()
-            .ppn()
-            .get_bytes_array()[left_bound..right_bound];
-        let cp_len = right_bound - left_bound;
-        let src = &data[start..cp_len];
-        dst.copy_from_slice(src);
-        start += cp_len;
-        start_vpn.step();
-        end_vpn.step();
-    }
+
+/// Do mmap for current task.
+pub fn current_task_mmap(start_vpn: VirtPageNum, pages: usize, map_perm: MapPermission) -> Result<usize, usize> {
+    let current_task = current_task().unwrap();
+    let mut current_task_inner = current_task.inner_exclusive_access();
+    current_task_inner.memory_set.mmap(start_vpn, pages, map_perm)
 }
- */
+
+/// Do munmap for current task.
+pub fn current_task_munmap(start_vpn: VirtPageNum, end_vpn: VirtPageNum) -> Result<(), ()> {
+    let current_task = current_task().unwrap();
+    let mut current_task_inner = current_task.inner_exclusive_access();
+    current_task_inner.memory_set.munmap(start_vpn, end_vpn)
+}
+
+/// Handle current task's page fault.
+pub fn current_task_page_fault_handler(va: VirtAddr, cause: Scause) -> Result<(), ()> {
+    let current_task = current_task().unwrap();
+    let mut current_task_inner = current_task.inner_exclusive_access();
+    current_task_inner.memory_set.page_fault_handler(va, cause) 
+}

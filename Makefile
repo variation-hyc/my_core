@@ -3,7 +3,7 @@ CONTAINER_NAME = my_rcore
 .PHONY: docker build_docker
 
 build_docker: 
-	docker build -t ${DOCKER_TAG} --target build .
+	docker build -t ${DOCKER_TAG} .
 
 start:
 	# 在这里增加了 -v ${HOME}/.gitconfig:/root/.gitconfig 的挂载

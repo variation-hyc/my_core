@@ -6,6 +6,7 @@ use alloc::sync::Arc;
 use lazy_static::lazy_static;
 use riscv::register::{satp, scause, scause::*};
 use core::arch::asm;
+use core::mem;
 
 use crate::mm::{address::{PhysAddr, PhysPageNum, VirtAddr, VirtPageNum, VPNRange, StepByOne}, 
     frame_allocator::{frame_alloc, FrameTracker, res_mem}, 
@@ -46,6 +47,16 @@ impl MapArea {
         }
     }
 
+    /// create a new map area from another existing map area.
+    pub fn from_another(another: &MapArea) -> Self {
+        Self {
+            vpn_range: VPNRange::new(another.vpn_range.get_start(), another.vpn_range.get_end()),
+            data_frames: BTreeMap::new(),
+            map_type: another.map_type,
+            map_perm: another.map_perm,
+        }
+    }
+
     /// split off a MapArea by split_vpn.
     /// returns the second half, and the origin MapArea is set to be the first half. 
     pub fn split_off(&mut self, split_vpn: VirtPageNum) -> Self {
@@ -63,6 +74,7 @@ impl MapArea {
     }
 
     /// Append VMA to a new end.
+    #[allow(unused)]
     pub fn append_to(&mut self, page_table: &mut PageTable, new_end_vpn: VirtPageNum) {
         let start_vpn = self.vpn_range.get_start();
         let end_vpn = self.vpn_range.get_end();
@@ -70,6 +82,7 @@ impl MapArea {
     }
 
     /// Shrink VMA to a new end.
+    #[allow(unused)]
     pub fn shrink_to(&mut self, page_table: &mut PageTable , new_end_vpn: VirtPageNum) {
         let start_vpn = self.vpn_range.get_start();
         let end_vpn = self.vpn_range.get_end();
@@ -191,6 +204,27 @@ impl MemorySet {
         }
     }
 
+    /// Create a new memoryset from a existed user process,
+    /// used in fork.
+    pub fn from_existed_user(user_space: &MemorySet) -> Self {
+        let mut memory_set = Self::new_bare();
+        memory_set.map_trampoline();
+        for area in user_space.areas.iter() {
+            let new_area = MapArea::from_another(area);
+            memory_set.push(new_area, None);
+            for vpn in area.vpn_range {
+                let src_ppn = user_space.translate(vpn).unwrap().ppn();
+                let dst_ppn = memory_set.translate(vpn).unwrap().ppn();
+                dst_ppn.get_bytes_array().copy_from_slice(src_ppn.get_bytes_array());
+            }
+        }
+        memory_set
+    }
+
+    pub fn recycle_data_pages(&mut self) {
+        self.areas.clear();
+    }
+
     /// Get the page table token
     pub fn token(&self) -> usize {
         self.page_table.token()
@@ -222,6 +256,19 @@ impl MemorySet {
         self.push(
             MapArea::new(start_va, end_va, MapType:: Framed, perminssion), 
             None);
+    }
+
+    /// remove a area
+    pub fn remove_area_with_start_vpn(&mut self, start_vpn: VirtPageNum) {
+        if let Some((idx, area)) = self
+            .areas
+            .iter_mut()
+            .enumerate()
+            .find(|(_, area)| area.vpn_range.get_start() == start_vpn)
+        {
+            area.unmap(&mut self.page_table);
+            self.areas.remove(idx);
+        }
     }
 
     /// map a single page for trampoline
@@ -278,6 +325,7 @@ impl MemorySet {
         //debug!("after memory_set");
         println!("==========     kernel VMA layout      ==========");
         memory_set.display_vma_layout();
+        println!("================================================");
         memory_set
     }
 
@@ -331,7 +379,7 @@ impl MemorySet {
             MapType::Framed,
             MapPermission::R | MapPermission::W,
         ), None);
-        memory_set.display_vma_layout();
+        // memory_set.display_vma_layout();
         (memory_set, USER_STACK_TOP, elf.header.pt2.entry_point() as usize)
     }
 
@@ -537,11 +585,13 @@ lazy_static! {
     )});
 }
 
+/*
 pub fn kernel_stack_position(app_id: usize) -> (usize, usize) {
     let top = TRAMPOLINE - app_id * (KERNEL_STACK_SIZE + PAGE_SIZE); // There is a gurad page bewteen two neighbouring app's kernel stack!
     let bottom = top - KERNEL_STACK_SIZE;
     (bottom, top)
 }
+ */
 
 #[allow(unused)]
 pub fn remap_test() {

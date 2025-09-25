@@ -1,25 +1,34 @@
 #![no_std]
-pub mod context;
-pub mod switch;
-pub mod tasks;
-
-
-use core::{task, time};
+//use core::{task, time};
 use alloc::vec::Vec;
+use alloc::sync::Arc;
 use log::*;
-use lazy_static::lazy_static;
+use lazy_static::*;
 use riscv::register::{scause::*};
 
 use crate::mm::*;
 use crate::sync::up::UPSafeCell;
 use crate::{config, println};
-use crate::loader::{get_num_app, get_app_data};
+use crate::loader::{get_num_app, get_app_data_by_name};
 use crate::timer::{get_time_us};
 use crate::trap::context::TrapContext;
-use tasks::{TaskControlBlock, TaskStatus, TaskInfo};
-use context::{TaskContext};
+
+pub mod context;
+pub mod switch;
+pub mod tasks;
+pub mod pid;
+pub mod manager;
+pub mod processor;
+
+pub use tasks::*;
+pub use context::*;
+pub use pid::*;
+pub use manager::*;
+pub use processor::*;
+pub use switch::*;
 
 
+/*
 pub struct TaskManager {
     num_app: usize,
     inner: UPSafeCell<TaskManagerInner>,
@@ -206,89 +215,62 @@ impl TaskManager {
     }
     
 }
+ */
 
-/// create an only-one static TaskManager
 lazy_static! {
-    /// a `TaskManager` global instance through lazy_static!
-    pub static ref TASK_MANAGER: TaskManager = {
-        println!("init TASK_MANAGER");
-        let num_app = get_num_app();
-        println!("num_app = {}", num_app);
-        let mut tasks: Vec<TaskControlBlock> = Vec::new();
-        for i in 0..num_app {
-            tasks.push(TaskControlBlock::new(get_app_data(i), i));
-        }
-        TaskManager {
-            num_app,
-            inner: unsafe {
-                UPSafeCell::new(TaskManagerInner {
-                    tasks,
-                    current_task: 0,
-                    timer_snapshot: 0,
-                })
-            },
-        }
-    };
+    pub static ref INITPROC: Arc<TaskControlBlock> = Arc::new(
+        TaskControlBlock::new(get_app_data_by_name("ch5b_initproc").unwrap())
+    );
+}
+
+pub fn add_initproc() {
+    add_task(INITPROC.clone());
 }
 
 pub fn suspend_current_and_run_next() {
-    mark_current_suspended();
-    run_next_task();
+    let task = take_current_task().unwrap();
+    let mut task_inner = task.inner_exclusive_access();
+    let task_cx_ptr = &mut task_inner.task_cx as *mut TaskContext;
+    task_inner.task_status = TaskStatus::Ready;
+    drop(task_inner);
+    add_task(task);
+    schedule(task_cx_ptr);
 }
 
-pub fn exit_current_and_run_next() {
-    mark_current_exited();
-    run_next_task();
-}
+/// pid of usertests app in make run TEST=1
+pub const IDLE_PID: usize = 0;
 
-pub fn run_first_task() {
-    TASK_MANAGER.run_first_task();
-}
-
-fn mark_current_suspended() {
-    TASK_MANAGER.mark_current_suspended();
-}
-
-fn mark_current_exited() {
-    TASK_MANAGER.mark_current_exited();
-}
-
-fn run_next_task() {
-    TASK_MANAGER.run_next_task();
-}
-
-pub fn kernel_time_start(){
-    TASK_MANAGER.kernel_time_start();
-}
-
-pub fn kernel_time_end(){
-    TASK_MANAGER.kernel_time_end();
-}
-
-pub fn get_current_task()->usize{
-    TASK_MANAGER.get_current_task()
-}
-
-/// 切换的开始时间
-static mut SWITCH_TIME_START: usize = 0;
-/// 切换的总时间
-static mut SWITCH_TIME_COUNT: usize = 0;
-
-unsafe fn __switch(current_task_cx_ptr: *mut TaskContext, next_task_cx_ptr: *const TaskContext) {
-    unsafe {SWITCH_TIME_START = get_time_us();}
-    unsafe {switch::__switch(current_task_cx_ptr, next_task_cx_ptr);}
-    unsafe {SWITCH_TIME_COUNT += get_time_us() - SWITCH_TIME_START;}
-}
-
-fn get_switch_time_count() -> usize {
-    unsafe { SWITCH_TIME_COUNT }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn switch_cost(cx: usize) -> usize {
-    //trace!("Now we are in switch_cost!");
-    unsafe {SWITCH_TIME_COUNT += get_time_us() - SWITCH_TIME_START;}
-    cx
+pub fn exit_current_and_run_next(exit_code: i32) {
+    //println!("HERE!!!!!");
+    let task = take_current_task().unwrap();
+    let pid = task.get_pid();
+    if pid == IDLE_PID {
+        println!(
+            "[kernel] Idle process exit with exit_code {} ...",
+            exit_code
+        );
+        panic!("All applications completed!");
+    }
+    let mut task_inner = task.inner_exclusive_access();
+    task_inner.task_status = TaskStatus::Zombie;
+    task_inner.exit_code = exit_code;
+    // move children to initproc.
+    {
+        let mut initproc_inner = INITPROC.inner_exclusive_access();
+        for child in task_inner.children.iter(){
+            child.inner_exclusive_access().parent = Some(Arc::downgrade(&INITPROC));
+            initproc_inner.children.push(child.clone());
+        }
+        // drop initproc_inner automatically.
+    }
+    task_inner.children.clear();
+    // dealloc physical frames manually.
+    task_inner.memory_set.recycle_data_pages();
+    let task_cx_ptr = &mut task_inner.task_cx as *mut TaskContext;
+    drop(task_inner);
+    drop(task);
+    let mut _unused = TaskContext::zero_init();
+    schedule(&mut _unused as *mut _);
 }
 
 /*
@@ -297,6 +279,7 @@ pub fn count_syscall_times(syscall_id:usize) {
 }
 */
 
+/*
 pub fn get_task_info(info: *mut TaskInfo) -> isize {
     TASK_MANAGER.get_task_info(info)
 }
@@ -311,23 +294,4 @@ pub fn current_trap_cx() -> &'static mut TrapContext {
     TASK_MANAGER.get_current_trap_cx()
 }
 
-/// Do mmap for current task.
-pub fn current_task_mmap(start_vpn: VirtPageNum, pages: usize, map_perm: MapPermission) -> Result<usize, usize> {
-    let mut inner = TASK_MANAGER.inner.exclusive_access();
-    let cur = inner.current_task;
-    inner.tasks[cur].memory_set.mmap(start_vpn, pages, map_perm)
-}
-
-/// Do munmap for current task.
-pub fn current_task_munmap(start_vpn: VirtPageNum, end_vpn: VirtPageNum) -> Result<(), ()> {
-    let mut inner = TASK_MANAGER.inner.exclusive_access();
-    let cur = inner.current_task;
-    inner.tasks[cur].memory_set.munmap(start_vpn, end_vpn)
-}
-
-/// Handle current task's page fault.
-pub fn current_task_page_fault_handler(va: VirtAddr, cause: Scause) -> Result<(), ()> {
-    let mut inner = TASK_MANAGER.inner.exclusive_access();
-    let cur = inner.current_task;
-    inner.tasks[cur].memory_set.page_fault_handler(va, cause)
-}
+*/

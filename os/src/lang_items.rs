@@ -6,13 +6,13 @@ use crate::backtrace;
 fn panic(info: &PanicInfo) -> ! {
     if let Some(location) = info.location() {
         println!(
-            "Panicked at {}:{} {}",
+            "[kernel] Panicked at {}:{} {}",
             location.file(),
             location.line(),
             info.message(),
         );
     } else {
-        println!("Panicked at {}", info.message());
+        println!("[kernel] Panicked: {}", info.message());
     }
     //backtrace::print_call_stack();
     shutdown(true)

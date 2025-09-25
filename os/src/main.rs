@@ -15,11 +15,11 @@ extern crate bitflags;
 //#[macro_use]
 // 在较新版本的rust，这里不需要写 #[macro_use] 也可以使用 println! 宏，因为只要在 console.rs 的宏定义上方写了 
 // #[macro_export]，就可以在 crate 根模块中自动调用这个宏。
-pub mod console;
+mod console;
 pub mod lang_items;
 pub mod sbi;
 pub mod logging;
-pub mod loader;
+mod loader;
 pub mod task;
 pub mod config;
 pub mod sync;
@@ -83,11 +83,13 @@ pub fn rust_main()-> ! {
     clear_bss();
     kernel_log_info();
     mm::init();
-    //debug!("now at main.rs: 86");
     mm::remap_test();
+    task::add_initproc();
+    println!("after initproc!");
     trap::init();// set entry of trap handler code.
     trap::enable_timer_interrupt();
     timer::set_next_trigger();
-    task::run_first_task();
+    loader::list_apps();
+    task::run_tasks();
     panic!("Unreachable in rust_main!");
 }
