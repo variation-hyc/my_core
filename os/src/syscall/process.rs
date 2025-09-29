@@ -34,6 +34,10 @@ pub fn sys_yield() -> isize {
     0
 }
 
+pub fn sys_set_priority(prio: isize) -> isize {
+    current_set_priority(prio)
+}
+
 pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
     let us = get_time_us();
     let time_val = TimeVal {
@@ -49,41 +53,9 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
     0
 }
 
-pub fn sys_task_info(info: *mut TaskInfo) -> isize {
-    //get_task_info(info)
-    0
-}
-
-pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
-    if VirtAddr(start).page_offset() != 0 {
-        error!("[SYSCALL mmap]   Start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
-        return -1;
-    } 
-    if prot & !0x7 != 0 {
-        error!("[SYSCALL mmap]   The rest bits of prot: {:#x} are not 0", prot);
-        return -1;
-    } 
-    if prot & 0x7 == 0 {
-        error!("[SYSCALL mmap]   All bits of prot: {:#x} are 0, it is meaningless", prot);
-        return -1;
-    }
-    let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
-    let start_vpn: VirtPageNum = VirtAddr(start).into();
-    //let end_vpn: VirtPageNum = (start_vpn.0 + step).into();
-    let map_perm = MapPermission::from_bits_truncate((prot << 1) as u8)
-        | MapPermission::U;
-    let result = current_task_mmap(start_vpn, step, map_perm);
-    match result {
-        Ok(ptr) => {return ptr as isize;}
-        Err(err_code) => {
-            if err_code == 0 {
-                error!("[SYSCALL mmap]   Memory used up!");
-            } else {
-                error!("[SYSCALL mmap]   This area is already been mapped!");
-            }
-            return -1;
-        }
-    }
+pub fn sys_getpid() -> isize {
+    trace!("kernel: sys_getpid pid:{}", current_task().unwrap().pid.0);
+    current_task().unwrap().pid.0 as isize
 }
 
 pub fn sys_munmap(start: usize, len: usize) -> isize {
@@ -116,7 +88,7 @@ pub fn sys_fork() -> isize {
     new_pid as isize
 }
 
-/// Load app data from path and execute.
+/// Load app data from ’path‘ and execute.
 pub fn sys_exec(path: *const u8) -> isize {
     trace!("kernel:pid[{}] sys_exec", current_task().unwrap().pid.0);
     let token = current_user_token();
@@ -130,25 +102,36 @@ pub fn sys_exec(path: *const u8) -> isize {
     }
 }
 
-pub fn sys_spawn(path: *const u8) -> isize {
-    trace!("kernel:pid[{}] sys_spawn", current_task().unwrap().pid.0);
-    let token = current_user_token();
-    let path = translated_str(token, path);
-    let current_task = current_task().unwrap();
-    if let Some(data) = get_app_data_by_name(path.as_str()) {
-        let new_task = current_task.spawn(data);
-        new_task.spawn(data);
-        let new_pid = new_task.pid.0;
-        add_task(new_task);
-        new_pid as isize
-    } else {
-        -1
+pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
+    if VirtAddr(start).page_offset() != 0 {
+        error!("[SYSCALL mmap]   Start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
+        return -1;
+    } 
+    if prot & !0x7 != 0 {
+        error!("[SYSCALL mmap]   The rest bits of prot: {:#x} are not 0", prot);
+        return -1;
+    } 
+    if prot & 0x7 == 0 {
+        error!("[SYSCALL mmap]   All bits of prot: {:#x} are 0, it is meaningless", prot);
+        return -1;
     }
-}
-
-pub fn sys_getpid() -> isize {
-    trace!("kernel: sys_getpid pid:{}", current_task().unwrap().pid.0);
-    current_task().unwrap().pid.0 as isize
+    let step = (len + PAGE_SIZE - 1) / PAGE_SIZE;
+    let start_vpn: VirtPageNum = VirtAddr(start).into();
+    //let end_vpn: VirtPageNum = (start_vpn.0 + step).into();
+    let map_perm = MapPermission::from_bits_truncate((prot << 1) as u8)
+        | MapPermission::U;
+    let result = current_task_mmap(start_vpn, step, map_perm);
+    match result {
+        Ok(ptr) => {return ptr as isize;}
+        Err(err_code) => {
+            if err_code == 0 {
+                error!("[SYSCALL mmap]   Memory used up!");
+            } else {
+                error!("[SYSCALL mmap]   This area is already been mapped!");
+            }
+            return -1;
+        }
+    }
 }
 
 /// If there is not a child process whose pid is same as given, return -1.
@@ -188,4 +171,24 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
         -2
     }
     // ---- release current PCB automatically
+}
+
+pub fn sys_spawn(path: *const u8) -> isize {
+    trace!("kernel:pid[{}] sys_spawn", current_task().unwrap().pid.0);
+    let token = current_user_token();
+    let path = translated_str(token, path);
+    let current_task = current_task().unwrap();
+    if let Some(data) = get_app_data_by_name(path.as_str()) {
+        let new_task = current_task.spawn(data);
+        let new_pid = new_task.pid.0;
+        add_task(new_task);
+        new_pid as isize
+    } else {
+        -1
+    }
+}
+
+pub fn sys_task_info(info: *mut TaskInfo) -> isize {
+    //get_task_info(info)
+    0
 }

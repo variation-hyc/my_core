@@ -153,6 +153,7 @@ impl PageTable {
     }
 }
 
+/// Translate a 'len' size byte buffer started from a virtual address 'ptr'.
 pub fn translated_byte_buffer (
     token: usize,
     ptr: * const u8,
@@ -179,6 +180,7 @@ pub fn translated_byte_buffer (
     v
 }
 
+/// translate a [String] from a virtual address ('ptr'). 
 pub fn translated_str(token: usize, ptr: *const u8) -> String {
     let page_table = PageTable::from_token(token);
     let mut string = String::new();

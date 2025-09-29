@@ -27,48 +27,8 @@ pub use manager::*;
 pub use processor::*;
 pub use switch::*;
 
-
 /*
-pub struct TaskManager {
-    num_app: usize,
-    inner: UPSafeCell<TaskManagerInner>,
-}
-
-struct TaskManagerInner {
-    tasks: Vec<TaskControlBlock>,
-    current_task: usize, // only imply current task, cannot know anything about others.
-    timer_snapshot: usize, // snapshot of global timer.
-}
-
 impl TaskManager {
-    // ========== general modules ==========
-    
-    fn get_current_task(&self) -> usize {
-        let inner = self.inner.exclusive_access();
-        inner.current_task
-    }
-
-    fn update_current_task(&self, new_cur:usize) {
-        let mut inner = self.inner.exclusive_access();
-        inner.current_task = new_cur;
-    }
-
-    fn get_task_cx_ptr(&self, task_id:usize) -> *mut TaskContext {
-        let mut inner = self.inner.exclusive_access();
-        &mut inner.tasks[task_id].task_cx as *mut TaskContext
-    }
-
-    fn get_current_token(&self) -> usize {
-        let inner = self.inner.exclusive_access();
-        let current = inner.current_task;
-        inner.tasks[current].get_user_token()
-    }
-
-    fn get_current_trap_cx(&self) -> &mut TrapContext {
-        let inner = self.inner.exclusive_access();
-        let current = inner.current_task;
-        inner.tasks[current].get_trap_cx()
-    }
     // ========== time modules ==========
 
     fn refresh_global_timer(&self) -> usize {
@@ -103,117 +63,6 @@ impl TaskManager {
         let current = self.get_current_task();
         self.update_time_record(current, "S", self.refresh_global_timer());
     }
-
-    // ========== task status module ==========
-
-    fn update_task_status(&self, task_id:usize ,status: TaskStatus) {
-        let mut inner =self.inner.exclusive_access();
-        inner.tasks[task_id].task_status = status;
-    }
-
-    fn mark_current_suspended(&self) {
-        let cur_task = self.get_current_task();
-        // settle kernel time increment
-        self.update_time_record(cur_task, "S", self.refresh_global_timer());
-        self.update_task_status(cur_task, TaskStatus::Ready);
-        trace!("Task {} suspended!", cur_task);
-    }
-
-    fn mark_current_exited(&self) {
-        let cur_task = self.get_current_task();
-        // settle kernel time increment, and count this app
-        self.update_time_record(cur_task, "S", self.refresh_global_timer());
-        self.update_task_status(cur_task, TaskStatus::Exited);
-        let mut inner =self.inner.exclusive_access();
-        trace!("Task {} exited!", cur_task);
-        
-        info!("Task {} total running time: {} us in kernel, {} us in user",
-            cur_task, inner.tasks[cur_task].kernel_time , inner.tasks[cur_task].user_time);
-        
-    }
-
-    // ========== task running modules ==========
-
-    fn run_first_task(&self) -> !{
-        //debug!("Task 0 start!");
-        println!("=======================================================");
-        println!("==========      NOW APPS START RUNNING!      ==========");
-        println!("=======================================================");
-        let first:usize = 0;
-        self.update_task_status(first, TaskStatus::Running);
-        let next_task_cx_ptr = self.get_task_cx_ptr(first);
-        let mut _unused = TaskContext::zero_init();
-        self.refresh_global_timer();
-        unsafe {
-            __switch(&mut _unused as *mut TaskContext, 
-                next_task_cx_ptr);
-        }
-        panic!("Unreachable in run_first_task!");
-    }
-
-    fn run_next_task(&self){
-        if let Some(next) = self.find_next_task(){
-            let current = self.get_current_task();
-            self.update_task_status(next, TaskStatus::Running);
-            self.update_current_task(next);
-            let current_task_cx_ptr = self.get_task_cx_ptr(current);
-            let next_task_cx_ptr = self.get_task_cx_ptr(next);
-            trace!("Now task {} is running!", next);
-            unsafe {
-                __switch(current_task_cx_ptr, next_task_cx_ptr);
-                //trace!("Could this be displayed after __switch?");
-            }
-        } else {
-            trace!("All applications completed!");
-            // 统计任务切换时间
-            trace!("task switch time: {} us", get_switch_time_count());
-            panic!("All Applications Completed!");
-        }
-    }
-
-    fn find_next_task(&self) -> Option<usize> {
-        let inner = self.inner.exclusive_access();
-        let current = inner.current_task;
-        // Then traverse all task, and find out the first whose task status is Ready.
-        (current + 1..current + self.num_app + 1)
-        .map(|id| id % self.num_app)
-        .find(|id| {
-            inner.tasks[*id].task_status == TaskStatus::Ready
-        })
-    }
-
-    // ========== externel usage ==========
-
-    /*
-    fn count_syscall_times(&self, syscall_id: usize) {
-        let mut inner = self.inner.exclusive_access();
-        let current = inner.current_task;
-        inner.tasks[current].syscall_times[syscall_id] += 1;
-    }
-
-    fn get_task_info(&self, info: *mut TaskInfo) -> isize {
-        if info.is_null(){
-            println!("Info is invalid!!!");
-            return -1;
-        }else{
-            let inner = self.inner.exclusive_access();
-            let current = inner.current_task;
-            unsafe {
-                *info = TaskInfo {
-                    status: inner.tasks[current].task_status,
-                    syscall_times: inner.tasks[current].syscall_times,
-                    time: inner.tasks[current].kernel_time + inner.tasks[current].user_time,
-                };
-                return 0;
-            }
-        }
-    }
-     */
-
-    fn get_task_info(&self, info: *mut TaskInfo) -> isize {
-        0
-    }
-    
 }
  */
 
@@ -272,26 +121,3 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     let mut _unused = TaskContext::zero_init();
     schedule(&mut _unused as *mut _);
 }
-
-/*
-pub fn count_syscall_times(syscall_id:usize) {
-    TASK_MANAGER.count_syscall_times(syscall_id);
-}
-*/
-
-/*
-pub fn get_task_info(info: *mut TaskInfo) -> isize {
-    TASK_MANAGER.get_task_info(info)
-}
-
-/// Get the current 'Running' task's token.
-pub fn current_user_token() -> usize {
-    TASK_MANAGER.get_current_token()
-}
-
-/// Get current task's TrapContext.
-pub fn current_trap_cx() -> &'static mut TrapContext {
-    TASK_MANAGER.get_current_trap_cx()
-}
-
-*/

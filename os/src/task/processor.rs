@@ -58,6 +58,11 @@ pub fn current_trap_cx() -> &'static mut TrapContext {
     current_task().unwrap().inner_exclusive_access().get_trap_cx()
 }
 
+pub fn current_set_priority(prio: isize) -> isize {
+    let task = current_task().unwrap();
+    task.inner_exclusive_access().set_priority(prio)
+}
+
 pub fn run_tasks() {
     loop {
         let mut processor = PROCESSOR.exclusive_access();

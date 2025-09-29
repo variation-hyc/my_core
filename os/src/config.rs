@@ -17,4 +17,5 @@ pub const CLOCK_FREQ:usize = 12500000;
 pub const MEMORY_END: usize = 0x8800_0000;
 pub const MAX_VA: usize = usize::MAX;
 pub const MAX_VPN: usize = MAX_VA >> PAGE_SIZE_BITS;
+pub const MAX_PROCESS_NUM: usize = 65536;
 

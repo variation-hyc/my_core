@@ -108,6 +108,11 @@ pub fn read(fd: usize, buf: &mut [u8]) -> isize {sys_read(fd, buf)}
 pub fn exit(exit_code: i32) -> isize { sys_exit(exit_code) }
 /// call sys_yield
 pub fn yield_() -> isize { sys_yield()}
+
+pub fn set_priority(prio: isize) -> isize {
+    sys_set_priority(prio)
+}
+
 /// get time in ms, call sys_get_time
 pub fn get_time() -> isize {
     let mut time = TimeVal::new();
@@ -123,9 +128,21 @@ pub fn sleep(period_ms: usize) {
         sys_yield();
     }
 }
-/// get info of task, including syscall id and times, running time, etc
-pub fn task_info(info: &mut TaskInfo) -> isize {
-    sys_task_info(info)
+
+pub fn getpid() -> isize {
+    sys_getpid()
+}
+
+pub fn munmap(start: usize, len: usize) -> isize {
+    sys_munmap(start, len)
+}
+
+pub fn fork() -> isize {
+    sys_fork()
+}
+
+pub fn exec(path: &str, args: &[*const u8]) -> isize {
+    sys_exec(path, args)
 }
 
 pub fn mmap(start: usize, len: usize, prot: usize) -> isize {
@@ -135,22 +152,6 @@ pub fn mmap(start: usize, len: usize, prot: usize) -> isize {
     }else {
         0
     }
-}
-
-pub fn munmap(start: usize, len: usize) -> isize {
-    sys_munmap(start, len)
-}
-
-pub fn getpid() -> isize {
-    sys_getpid()
-}
-
-pub fn fork() -> isize {
-    sys_fork()
-}
-
-pub fn exec(path: &str, args: &[*const u8]) -> isize {
-    sys_exec(path, args)
 }
 
 pub fn wait(exit_code: &mut i32) -> isize {
@@ -181,4 +182,9 @@ pub fn waitpid(pid: usize, exit_code: &mut i32) -> isize {
 
 pub fn spawn(path: &str) -> isize {
     sys_spawn(path)
+}
+
+/// get info of task, including syscall id and times, running time, etc
+pub fn task_info(info: &mut TaskInfo) -> isize {
+    sys_task_info(info)
 }

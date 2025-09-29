@@ -1,6 +1,5 @@
 #![no_std]
 use core::cell::RefMut;
-
 use alloc::sync::{Arc, Weak};
 use alloc::task;
 use alloc::vec::Vec;
@@ -9,7 +8,7 @@ use crate::mm::KERNEL_SPACE;
 use crate::mm::address::{PhysPageNum, VirtAddr};
 use crate::mm::memory_set::{MemorySet, MapPermission};
 use crate::sync::up::UPSafeCell;
-use crate::task::{pid_alloc, KernelStack, PidHandle, TaskContext};
+use super::{pid_alloc, KernelStack, PidHandle, TaskContext, SchedEntity};
 use crate::trap::{trap_handler, TrapContext};
 use crate::{config::*, println};
 
@@ -34,6 +33,7 @@ impl TaskControlBlock {
     pub fn inner_exclusive_access(&self) -> RefMut<'_, TaskControlBlockInner> {
         self.inner.exclusive_access()
     }
+
     pub fn get_pid(&self) -> usize {
         self.pid.0
     }
@@ -57,6 +57,7 @@ impl TaskControlBlock {
                     memory_set,
                     trap_cx_ppn,
                     base_size:user_sp,
+                    sched_entity: SchedEntity::new(),
                     parent: None,
                     children: Vec::new(),
                     exit_code: 0,
@@ -126,6 +127,7 @@ impl TaskControlBlock {
                 task_cx: TaskContext::goto_trap_return(kernel_stack_top),
                 task_status: TaskStatus::Ready,
                 memory_set,
+                sched_entity: SchedEntity::new(),
                 parent: Some(Arc::downgrade(self)),
                 children: Vec::new(),
                 exit_code: 0,
@@ -165,6 +167,7 @@ impl TaskControlBlock {
                 task_cx: TaskContext::goto_trap_return(kernel_stack_top),
                 task_status: TaskStatus::Ready,
                 memory_set,
+                sched_entity: SchedEntity::new(),
                 parent: Some(Arc::downgrade(self)),
                 children: Vec::new(),
                 exit_code: 0,
@@ -198,9 +201,13 @@ impl TaskControlBlock {
 pub struct TaskControlBlockInner {
     pub task_status: TaskStatus,
     pub task_cx: TaskContext,
-    pub memory_set: MemorySet, // memory set of this task
-    pub trap_cx_ppn: PhysPageNum, // physical page number of trap context in user space
-    pub base_size: usize, // size of app data, from 0x0 to user stack bottom
+    // memory set of this task
+    pub memory_set: MemorySet,
+    // physical page number of trap context in user space
+    pub trap_cx_ppn: PhysPageNum,
+    // size of app data, from 0x0 to user stack bottom
+    pub base_size: usize,
+    pub sched_entity: SchedEntity,
     pub parent: Option<Weak<TaskControlBlock>>,
     pub children: Vec<Arc<TaskControlBlock>>,
     pub exit_code: i32,
@@ -227,6 +234,16 @@ impl TaskControlBlockInner {
     pub fn is_zombie(&self) -> bool {
         self.task_status == TaskStatus::Zombie
     }
+
+    pub fn set_priority(&mut self, prio: isize) -> isize {
+        if prio >= 2 {
+            self.sched_entity.priority = prio as usize;
+            prio
+        } else {
+            -1
+        }
+    }
+    
 }
 
 /*

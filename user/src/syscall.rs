@@ -19,15 +19,16 @@ pub const SYSCALL_WRITE: usize = 64;
 pub const SYSCALL_READ: usize = 63;
 pub const SYSCALL_EXIT: usize = 93;
 pub const SYSCALL_YIELD: usize = 124;
+pub const SYSCALL_SET_PRIORITY: usize =140;
 pub const SYSCALL_GET_TIME: usize = 169;
-pub const SYSCALL_TASK_INFO: usize = 410;
-pub const SYSCALL_MUNMAP: usize = 215;
-pub const SYSCALL_MMAP: usize = 222;
 pub const SYSCALL_GETPID: usize = 172;
-pub const SYSCALL_WAITPID: usize = 260;
+pub const SYSCALL_MUNMAP: usize = 215;
 pub const SYSCALL_FORK: usize = 220;
 pub const SYSCALL_EXEC: usize = 221;
+pub const SYSCALL_MMAP: usize = 222;
+pub const SYSCALL_WAITPID: usize = 260;
 pub const SYSCALL_SPAWN: usize =400;
+pub const SYSCALL_TASK_INFO: usize = 410;
 
 pub fn sys_write(fd: usize, buffer: &[u8]) -> isize {
     syscall(SYSCALL_WRITE, [fd, buffer.as_ptr() as usize, buffer.len()])
@@ -48,28 +49,20 @@ pub fn sys_yield() -> isize{
     syscall(SYSCALL_YIELD, [0, 0, 0])
 }
 
+pub fn sys_set_priority(prio: isize) -> isize {
+    syscall(SYSCALL_SET_PRIORITY, [prio as usize, 0, 0])
+}
+
 pub fn sys_get_time(time: &mut TimeVal, tz: usize) -> isize {
     syscall(SYSCALL_GET_TIME, [time as *const _ as usize, tz, 0])
-}
-
-pub fn sys_task_info(info: &mut TaskInfo) -> isize {
-    syscall(SYSCALL_TASK_INFO, [info as *const _ as usize, 0, 0])
-}
-
-pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
-    syscall(SYSCALL_MMAP, [start, len, prot])
-}
-
-pub fn sys_munmap(start: usize, len: usize) -> isize {
-    syscall(SYSCALL_MUNMAP, [start, len, 0])
 }
 
 pub fn sys_getpid() -> isize {
     syscall(SYSCALL_GETPID, [0, 0, 0])
 }
 
-pub fn sys_waitpid(pid: isize, xstate: *mut i32) -> isize {
-    syscall(SYSCALL_WAITPID, [pid as usize, xstate as usize, 0])
+pub fn sys_munmap(start: usize, len: usize) -> isize {
+    syscall(SYSCALL_MUNMAP, [start, len, 0])
 }
 
 pub fn sys_fork() -> isize {
@@ -83,6 +76,18 @@ pub fn sys_exec(path: &str, args: &[*const u8]) -> isize {
     )
 }
 
+pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
+    syscall(SYSCALL_MMAP, [start, len, prot])
+}
+
+pub fn sys_waitpid(pid: isize, xstate: *mut i32) -> isize {
+    syscall(SYSCALL_WAITPID, [pid as usize, xstate as usize, 0])
+}
+
 pub fn sys_spawn(path: &str) -> isize {
     syscall(SYSCALL_SPAWN, [path.as_ptr() as usize ,0, 0])
+}
+
+pub fn sys_task_info(info: &mut TaskInfo) -> isize {
+    syscall(SYSCALL_TASK_INFO, [info as *const _ as usize, 0, 0])
 }
