@@ -14,6 +14,7 @@ pub use console::{flush, STDIN, STDOUT};
 extern crate alloc;
 pub use alloc::{vec, vec::Vec};
 use buddy_system_allocator::LockedHeap;
+use bitflags::*;
 
 const USER_HEAP_SIZE: usize = 16384;
 
@@ -98,6 +99,25 @@ fn clear_bss() {
     (sbss as usize..ebss as usize).for_each(|a| {
         unsafe {(a as *mut u8).write_volatile(0);}
     });
+}
+
+/// call sys_open
+bitflags! {
+    pub struct OpenFlags: u32 {
+        const RDONLY = 0;
+        const WRONLY = 1;
+        const RDWR = 1 << 1;
+        const CREATE = 1 << 9;
+        const TRUNC = 1 << 10;
+    }
+}
+
+pub fn open(path: &str, flags: OpenFlags) -> isize {
+    sys_open(path, flags.bits)
+}
+
+pub fn close(fd: usize) -> isize {
+    sys_close(fd)
 }
 
 /// call sys_write

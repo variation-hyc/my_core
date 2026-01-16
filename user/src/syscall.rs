@@ -15,6 +15,8 @@ fn syscall(id: usize, args: [usize; 3]) -> isize {
     ret
 }
 
+pub const SYSCALL_OPEN: usize = 56;
+pub const SYSCALL_CLOSE: usize = 57;
 pub const SYSCALL_WRITE: usize = 64;
 pub const SYSCALL_READ: usize = 63;
 pub const SYSCALL_EXIT: usize = 93;
@@ -29,6 +31,14 @@ pub const SYSCALL_MMAP: usize = 222;
 pub const SYSCALL_WAITPID: usize = 260;
 pub const SYSCALL_SPAWN: usize =400;
 pub const SYSCALL_TASK_INFO: usize = 410;
+
+pub fn sys_open(path: &str, flags: u32) -> isize {
+    syscall(SYSCALL_OPEN, [path.as_ptr() as usize, flags as usize, 0])
+}
+
+pub fn sys_close(fd: usize) -> isize {
+    syscall(SYSCALL_CLOSE, [fd, 0, 0])
+}
 
 pub fn sys_write(fd: usize, buffer: &[u8]) -> isize {
     syscall(SYSCALL_WRITE, [fd, buffer.as_ptr() as usize, buffer.len()])
