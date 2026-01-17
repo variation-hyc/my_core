@@ -3,6 +3,7 @@
 use crate::{BLOCK_SIZE, BlockDevice, bitmap, block_cache::{self, get_block_cache}};
 use alloc::sync::Arc;
 
+/// A bitmap
 pub struct Bitmap { // consisit of multiple blocks, stored in memeory
     start_block_id: usize,
     blocks: usize,
@@ -18,10 +19,11 @@ fn decomposition(mut bit: usize) -> (usize, usize, usize) {
 }
 
 impl Bitmap {
+    /// A new bitmap from start block id and number of blocks
     pub fn new(start_block_id: usize, blocks: usize) -> Self {
         Self { start_block_id, blocks}
     }
-
+    /// Allocate a new block from a block device
     pub fn alloc(&self, block_device: & Arc<dyn BlockDevice>)-> Option<usize> {
         for rid in 0..self.blocks { // relative id.
             let pos = get_block_cache(
@@ -50,6 +52,7 @@ impl Bitmap {
         None
     }
 
+    ///  Deallocate a block
     pub fn dealloc(&self, block_device: &Arc<dyn BlockDevice>, bit: usize) {
         let (block_pos, bits64_pos, inner_pos) = decomposition(bit);
         get_block_cache(
@@ -62,6 +65,7 @@ impl Bitmap {
         
     }
 
+    /// Get the max number of allocatable blocks
     pub fn maximum(&self) -> usize {
         self.blocks * BLOCK_BITS
     }

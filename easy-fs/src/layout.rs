@@ -131,9 +131,9 @@ impl DiskInode {
         if blocks > DIRECT_BOUND {
             total += 1;
         }
-        // indirec2
+        // indirect2
         if blocks > INDIRECT1_BOUND {
-            total += (blocks - INDIRECT1_BOUND + INODE_INDIRECT1_COUNT - 1)/ INODE_INDIRECT1_COUNT ;
+            total += 1 + (blocks - INDIRECT1_BOUND + INODE_INDIRECT1_COUNT - 1)/ INODE_INDIRECT1_COUNT ;
         }
         total as u32
     }
@@ -347,16 +347,20 @@ impl DiskInode {
             let block_offset = current_read_offset - block_base_offset;
             let read_len = (BLOCK_SIZE - block_offset).min(end_byte - current_read_offset);
             let dst = &mut buf[buf_processed_len..buf_processed_len + read_len];
-
-            get_block_cache(
-                self.get_block_id(logi_id as u32, block_device) as usize,
-                Arc::clone(block_device),
-            )
-            .lock()
-            .read(0, |data_block: &DataBlock| {
-                let src = &data_block[block_offset..block_offset + read_len];
-                dst.copy_from_slice(src);
-            });
+            let block_id = self.get_block_id(logi_id as u32, block_device) as usize;
+            if block_id == 0{
+                dst.fill(0);
+            } else {
+                get_block_cache(
+                    self.get_block_id(logi_id as u32, block_device) as usize,
+                    Arc::clone(block_device),
+                )
+                .lock()
+                .read(0, |data_block: &DataBlock| {
+                    let src = &data_block[block_offset..block_offset + read_len];
+                    dst.copy_from_slice(src);
+                });
+            }
 
             buf_processed_len += read_len;
             current_read_offset += read_len;
@@ -381,8 +385,12 @@ impl DiskInode {
             let block_base_offset: usize = logi_id * BLOCK_SIZE;
             let block_offset: usize = cur_write_offset - block_base_offset;
             let write_len: usize = (BLOCK_SIZE - block_offset).min(end_byte - cur_write_offset);
+            let block_id = self.get_block_id(logi_id as u32, block_device) as usize;
+            if block_id == 0{
+                panic!("Writing to block 0!");
+            }
             get_block_cache(
-                self.get_block_id(logi_id as u32, block_device) as usize,
+                block_id,
                 Arc::clone(block_device))
                 .lock()
                 .modify(0, |data_block: &mut DataBlock| {

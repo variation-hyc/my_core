@@ -34,14 +34,14 @@ impl BlockCache {
 
     pub fn get_ref<T>(&self, offset: usize) -> &T where T: Sized {
         let type_size = core::mem::size_of::<T>();
-        assert!(offset + type_size < BLOCK_SIZE);
+        assert!(offset + type_size <= BLOCK_SIZE);
         let addr = self.addr_of_offset(offset);
         unsafe {&*(addr as *const T)}
     }
 
     pub fn get_mut<T>(&mut self, offset: usize) -> &mut T where T: Sized {
         let type_size = core::mem::size_of::<T>();
-        assert!(offset + type_size < BLOCK_SIZE) ;
+        assert!(offset + type_size <= BLOCK_SIZE) ;
         self.modified = true;
         let addr = self.addr_of_offset(offset);
         unsafe {&mut *(addr as *mut T)}
