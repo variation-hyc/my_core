@@ -19,7 +19,6 @@ mod console;
 pub mod lang_items;
 pub mod sbi;
 pub mod logging;
-mod loader;
 pub mod task;
 pub mod config;
 pub mod sync;
@@ -28,6 +27,8 @@ pub mod syscall;
 pub mod backtrace;
 pub mod timer;
 pub mod mm;
+pub mod fs;
+pub mod drivers;
 
 global_asm!(include_str!("entry.asm"));
 global_asm!(include_str!("link_app.S"));
@@ -84,12 +85,12 @@ pub fn rust_main()-> ! {
     kernel_log_info();
     mm::init();
     mm::remap_test();
-    task::add_initproc();
     println!("after initproc!");
     trap::init();// set entry of trap handler code.
     trap::enable_timer_interrupt();
     timer::set_next_trigger();
-    loader::list_apps();
+    fs::list_apps();
+    task::add_initproc();
     task::run_tasks();
     panic!("Unreachable in rust_main!");
 }

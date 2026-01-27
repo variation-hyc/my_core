@@ -2,7 +2,8 @@
 use core::cell::RefMut;
 use alloc::sync::{Arc, Weak};
 use alloc::task;
-use alloc::vec::Vec;
+use alloc::vec;
+use alloc::vec::{Vec};
 
 use crate::mm::KERNEL_SPACE;
 use crate::mm::address::{PhysPageNum, VirtAddr};
@@ -11,6 +12,7 @@ use crate::sync::up::UPSafeCell;
 use super::{pid_alloc, KernelStack, PidHandle, TaskContext, SchedEntity};
 use crate::trap::{trap_handler, TrapContext};
 use crate::{config::*, println};
+use crate::fs::{File, Stdin, Stdout};
 
 #[derive(Copy, Clone, PartialEq)]
 pub enum TaskStatus {
@@ -63,6 +65,13 @@ impl TaskControlBlock {
                     exit_code: 0,
                     user_time: 0,
                     kernel_time: 0,
+                    fd_table: vec![
+                        // 0 -> Stdin,
+                        Some(Arc::new(Stdin)),
+                        // 1 -> Stdout,
+                        Some(Arc::new(Stdout)),
+                        // 2 -> Stderr, (TODO),
+                    ]
                 })
             }
         };
@@ -77,6 +86,7 @@ impl TaskControlBlock {
         task_control_block
     }
 
+    /// Load a new elf to replace the original application address space and start execution.
     pub fn exec(&self, elf_data: &[u8]) {
         // memory_set with elf program headers/trampoline/trap context/user stack
         let (memory_set, user_sp, entry_point) = MemorySet::from_elf(elf_data);
@@ -103,6 +113,7 @@ impl TaskControlBlock {
         // **** stop exclusively accessing inner automatically 
     }
 
+    /// parent process fork the child process.
     pub fn fork(self: &Arc<TaskControlBlock>) -> Arc<TaskControlBlock> {
         // ---- access parent PCB exclusively
         let mut parent_inner = self.inner_exclusive_access();
@@ -118,6 +129,14 @@ impl TaskControlBlock {
         let pid_handle = pid_alloc();
         let kernel_stack = KernelStack::new(&pid_handle);
         let kernel_stack_top = kernel_stack.get_top();
+        let mut new_fd_table: Vec<Option<Arc<dyn File + Send + Sync>>> = Vec::new();
+        for fd in parent_inner.fd_table.iter() {
+            if let Some(file) = fd {
+                new_fd_table.push(Some((file.clone())));
+            } else {
+                new_fd_table.push(None);
+            }
+        }
         let task_control_block = Arc::new(TaskControlBlock {
             pid: pid_handle,
             kernel_stack,
@@ -133,6 +152,7 @@ impl TaskControlBlock {
                 exit_code: 0,
                 kernel_time: 0,
                 user_time: 0,
+                fd_table: new_fd_table,
             })},
         });
         // add child
@@ -146,6 +166,7 @@ impl TaskControlBlock {
         // ---- stop exclusively accessing parent/children PCB automatically
     }
     
+    /// create a new process by [elf_data], and start execution.
     pub fn spawn(self: &Arc<TaskControlBlock>, elf_data: &[u8]) -> Arc<TaskControlBlock> {
         // ---- access parent PCB exclusively
         let mut parent_inner = self.inner_exclusive_access();
@@ -173,6 +194,14 @@ impl TaskControlBlock {
                 exit_code: 0,
                 kernel_time: 0,
                 user_time: 0,
+                fd_table: vec![
+                    // 0 -> Stdin,
+                    Some(Arc::new(Stdin)),
+                    // 1 -> Stdout,
+                    Some(Arc::new(Stdout)),
+                    // 2 -> Stderr,
+                    // TODO
+                ]
             })},
         });
         let mut inner = task_control_block.inner_exclusive_access();
@@ -201,19 +230,17 @@ impl TaskControlBlock {
 pub struct TaskControlBlockInner {
     pub task_status: TaskStatus,
     pub task_cx: TaskContext,
-    // memory set of this task
-    pub memory_set: MemorySet,
-    // physical page number of trap context in user space
-    pub trap_cx_ppn: PhysPageNum,
-    // size of app data, from 0x0 to user stack bottom
-    pub base_size: usize,
-    pub sched_entity: SchedEntity,
-    pub parent: Option<Weak<TaskControlBlock>>,
-    pub children: Vec<Arc<TaskControlBlock>>,
+    pub memory_set: MemorySet,// memory set of this task
+    pub trap_cx_ppn: PhysPageNum,// physical page number of trap context in user space
+    pub base_size: usize,// size of app data, from 0x0 to user stack bottom
+    pub sched_entity: SchedEntity, // struct for process scheduling.
+    pub parent: Option<Weak<TaskControlBlock>>, // parent process.
+    pub children: Vec<Arc<TaskControlBlock>>, // 
     pub exit_code: i32,
     pub kernel_time: usize,
     pub user_time: usize,
     //pub syscall_times: [u8; MAX_SYSCALL_NUM],
+    pub fd_table: Vec<Option<Arc<dyn File + Send + Sync>>>,
 }
 
 impl TaskControlBlockInner {
@@ -244,6 +271,16 @@ impl TaskControlBlockInner {
         }
     }
     
+    /// alloc a unused file descriptor.
+    pub fn alloc_fd(&mut self) -> usize {
+        if let Some(fd) = (0..self.fd_table.len()).find(|idx| {self.fd_table[*idx].is_none()}) {
+            fd
+        } else {
+            self.fd_table.push(None);
+            self.fd_table.len() - 1
+        }
+    }
+
 }
 
 /*

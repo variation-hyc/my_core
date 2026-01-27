@@ -173,7 +173,7 @@ bitflags ! {
         const U = 1 << 4;
     }
 }
-
+/// address space
 pub struct MemorySet {
     page_table: PageTable,
     areas: Vec<MapArea>,
@@ -243,8 +243,12 @@ impl MemorySet {
             map_area.copy_data(&mut self.page_table, data);
         }
         let vpn_range = map_area.vpn_range;
-        let idx = self.locate_extern_range(vpn_range).unwrap();
-        self.areas.insert(idx, map_area);
+        if let Some(idx) = self.locate_extern_range(vpn_range) {
+            self.areas.insert(idx, map_area);
+        } else {
+            panic!("This memory area can not be inserted, whose range is: {:#X}, {:#X}", 
+                vpn_range.get_start().0, vpn_range.get_end().0);
+        }
         //self.areas.push(map_area);
     }
 
@@ -323,6 +327,13 @@ impl MemorySet {
             MapPermission::R | MapPermission::W,
         ), None);
         //debug!("after memory_set");
+        println!("mapping memory-mapped registers");
+        for pair in MMIO {
+            memory_set.push(MapArea::new((*pair).0.into(),
+                ((*pair).0 + (*pair).1).into(),
+                MapType::Identical,
+                MapPermission::R | MapPermission::W), None);
+        }
         println!("==========     kernel VMA layout      ==========");
         memory_set.display_vma_layout();
         println!("================================================");
@@ -447,6 +458,9 @@ impl MemorySet {
             if e <= start && pre_s < end {
                 return None;
             }
+        }
+        if start >= VirtPageNum(0) && end <=self.areas[0].vpn_range.get_start() {
+            return Some(0);
         }
         None
     }
@@ -583,6 +597,11 @@ lazy_static! {
     pub static ref KERNEL_SPACE: Arc<UPSafeCell<MemorySet>> = Arc::new(unsafe {
         UPSafeCell::new(MemorySet::new_kernel()
     )});
+}
+
+/// The kernel token
+pub fn kernel_token() -> usize {
+    KERNEL_SPACE.exclusive_access().token()
 }
 
 /*

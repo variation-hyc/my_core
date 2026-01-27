@@ -6,10 +6,10 @@ use log::*;
 use lazy_static::*;
 use riscv::register::{scause::*};
 
+use crate::fs::{File, OpenFlags, open_file};
 use crate::mm::*;
 use crate::sync::up::UPSafeCell;
 use crate::{config, println};
-use crate::loader::{get_num_app, get_app_data_by_name};
 use crate::timer::{get_time_us};
 use crate::trap::context::TrapContext;
 
@@ -67,8 +67,11 @@ impl TaskManager {
  */
 
 lazy_static! {
-    pub static ref INITPROC: Arc<TaskControlBlock> = Arc::new(
-        TaskControlBlock::new(get_app_data_by_name("ch5b_initproc").unwrap())
+    pub static ref INITPROC: Arc<TaskControlBlock> = Arc::new({
+        let inode = open_file("ch5b_initproc", OpenFlags::RDONLY).unwrap();
+        let v = inode.read_all();
+        TaskControlBlock::new(v.as_slice())
+    }
     );
 }
 

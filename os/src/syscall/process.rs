@@ -8,10 +8,12 @@ use crate::mm::{copy_data_to_user, res_mem, translated_byte_buffer, translated_r
     current_task_mmap, current_task_munmap};
 use crate::mm::{MemorySet, MapArea, MapPermission, MapType, StepByOne, VPNRange};
 use crate::mm::{PageTable, PageTableEntry, PhysAddr, PhysPageNum, VirtAddr, VirtPageNum};
-use crate::loader::{get_app_data_by_name};
+//use crate::loader::{get_app_data_by_name};
 use crate::timer::get_time_us;
 use crate::config::{PAGE_SIZE, PAGE_SIZE_BITS};
 use crate::println;
+use crate::fs::{OpenFlags, list_apps, open_file};
+use crate::sbi::shutdown;
 
 
 
@@ -36,6 +38,10 @@ pub fn sys_yield() -> isize {
 
 pub fn sys_set_priority(prio: isize) -> isize {
     current_set_priority(prio)
+}
+
+pub fn sys_shutdown() -> isize {
+    shutdown(false)
 }
 
 pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
@@ -93,9 +99,10 @@ pub fn sys_exec(path: *const u8) -> isize {
     trace!("kernel:pid[{}] sys_exec", current_task().unwrap().pid.0);
     let token = current_user_token();
     let path = translated_str(token, path);
-    if let Some(data) = get_app_data_by_name(path.as_str()) {
+    if let Some(app_inode) = open_file(path.as_str(), OpenFlags::RDONLY) {
+        let elf_data = app_inode.read_all();
         let task = current_task().unwrap();
-        task.exec(data);
+        task.exec(elf_data.as_slice());
         0
     } else {
         -1
@@ -178,8 +185,9 @@ pub fn sys_spawn(path: *const u8) -> isize {
     let token = current_user_token();
     let path = translated_str(token, path);
     let current_task = current_task().unwrap();
-    if let Some(data) = get_app_data_by_name(path.as_str()) {
-        let new_task = current_task.spawn(data);
+    if let Some(app_inode) = open_file(path.as_str(), OpenFlags::RDONLY) {
+        let app_data = app_inode.read_all();
+        let new_task = current_task.spawn(app_data.as_slice());
         let new_pid = new_task.pid.0;
         add_task(new_task);
         new_pid as isize

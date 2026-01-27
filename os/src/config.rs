@@ -19,3 +19,7 @@ pub const MAX_VA: usize = usize::MAX;
 pub const MAX_VPN: usize = MAX_VA >> PAGE_SIZE_BITS;
 pub const MAX_PROCESS_NUM: usize = 65536;
 
+// #cfg[feature = "board_qemu"]
+pub const MMIO: &[(usize, usize)] = &[
+    (0x1000_1000, 0x1000),
+];
