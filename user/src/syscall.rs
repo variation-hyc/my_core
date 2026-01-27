@@ -22,6 +22,7 @@ pub const SYSCALL_READ: usize = 63;
 pub const SYSCALL_EXIT: usize = 93;
 pub const SYSCALL_YIELD: usize = 124;
 pub const SYSCALL_SET_PRIORITY: usize =140;
+pub const SYSCALL_SHUTDOWN: usize = 142;
 pub const SYSCALL_GET_TIME: usize = 169;
 pub const SYSCALL_GETPID: usize = 172;
 pub const SYSCALL_MUNMAP: usize = 215;
@@ -61,6 +62,10 @@ pub fn sys_yield() -> isize{
 
 pub fn sys_set_priority(prio: isize) -> isize {
     syscall(SYSCALL_SET_PRIORITY, [prio as usize, 0, 0])
+}
+
+pub fn sys_shutdown() -> isize {
+    syscall(SYSCALL_SHUTDOWN, [0,0,0])
 }
 
 pub fn sys_get_time(time: &mut TimeVal, tz: usize) -> isize {

@@ -5,11 +5,11 @@
 
 #[macro_use]
 pub mod console;
-pub mod syscall;
+mod syscall;
 //pub mod heap;
 //pub mod allocator;
 mod lang_items;
-pub use syscall::*;
+use syscall::*;
 pub use console::{flush, STDIN, STDOUT};
 extern crate alloc;
 pub use alloc::{vec, vec::Vec};
@@ -131,6 +131,10 @@ pub fn yield_() -> isize { sys_yield()}
 
 pub fn set_priority(prio: isize) -> isize {
     sys_set_priority(prio)
+}
+
+pub fn shutdown() -> isize {
+    sys_shutdown()
 }
 
 /// get time in ms, call sys_get_time

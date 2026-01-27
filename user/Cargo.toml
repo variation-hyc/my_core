@@ -9,8 +9,13 @@ riscv = "0.10"
 log = "0.4"
 buddy_system_allocator = "0.6"
 lazy_static = { version = "1.4.0", features = ["spin_no_std"] }
-spin = "0.9"
+spin = "0.10.0"
 bitflags = "1.2.1"
+
+# [lib]
+# "rlib": 生成 Rust 库，供 src/bin/ 下的 Rust 二进制程序引用和做类型检查
+# "staticlib": 生成 .a 静态库，供最终的链接器（生成 ELF 时）使用
+# crate-type = ["rlib", "staticlib"] 
 
 [profile.release]
 debug = true

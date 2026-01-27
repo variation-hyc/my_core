@@ -27,7 +27,7 @@ impl BlockDevice for BlockFile {
 }
 
 fn main() {
-    //easy_fs_pack().expect("Error when packing easy-fs!");
+    easy_fs_pack().expect("Error when packing easy-fs!");
 }
 
 fn easy_fs_pack() -> std::io::Result<()> {

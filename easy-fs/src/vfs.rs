@@ -8,6 +8,7 @@ use crate::{BlockDevice,
     efs::EasyFileSystem, 
     layout::{DIRENT_SZ, DirEntry, DiskInode, DiskInodeType}};
 
+/// Virtual file system layer over easy-fs
 pub struct Inode {
     block_id: usize,
     block_offset: usize,
@@ -16,13 +17,14 @@ pub struct Inode {
 }
 
 impl Inode {
+    /// Call a function over a disk inode to read it
     fn read_disk_inode<V> (&self, f: impl FnOnce(&DiskInode) -> V) -> V {
         get_block_cache(self.block_id,
             Arc::clone(&self.block_device))
             .lock()
             .read(self.block_offset, f)
     }
-
+    /// Call a function over a disk inode to modify it
     fn modify_disk_inode<V> (&self, f: impl  FnOnce(&mut DiskInode) -> V) -> V {
         get_block_cache(
             self.block_id,
@@ -31,6 +33,14 @@ impl Inode {
             .modify(self.block_offset, f)
     } 
 
+    /// read file size of this file.
+    pub fn file_size(&self) -> usize {
+        self.read_disk_inode(|inode| {
+            inode.size as usize
+        })
+    }
+
+    /// Create a vfs inode
     pub fn new(
         block_id: u32,
         block_offset: usize,
@@ -45,6 +55,7 @@ impl Inode {
         }
     }
 
+    /// find file named [name].
     pub fn find(&self, name: &str) -> Option<Arc<Inode>> {
         let fs = self.fs.lock();
         self.read_disk_inode(|disk_inode| {
@@ -161,6 +172,7 @@ impl Inode {
         )))
     }
 
+    /// Clear the data in current inode
     pub fn clear(&self) {
         let mut fs = self.fs.lock();
         self.modify_disk_inode(|disk_inode| {
@@ -173,6 +185,7 @@ impl Inode {
         })
     }
 
+    /// Read data from current inode
     pub fn read_at(&self, offset: usize ,buf: &mut [u8]) -> usize {
         let _fs = self.fs.lock();
         self.read_disk_inode(|disk_inode| {
@@ -180,6 +193,7 @@ impl Inode {
         })
     }
 
+    /// Write data to current inode
     pub fn write_at(&self, offset: usize, buf: &[u8]) -> usize {
         let mut fs = self.fs.lock();
         self.modify_disk_inode(|disk_inode| {

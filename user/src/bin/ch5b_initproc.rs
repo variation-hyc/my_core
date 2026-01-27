@@ -5,10 +5,7 @@
 extern crate user_lib;
 
 use user_lib::{
-    fork,
-    wait,
-    exec,
-    yield_,
+    exec, fork, shutdown, wait, yield_
 };
 
 #[unsafe(no_mangle)]
@@ -28,6 +25,9 @@ fn main() -> i32 {
                 pid,
                 exit_code,
             );
+            if pid == 1{
+                shutdown();
+            }
         }
     }
     0
