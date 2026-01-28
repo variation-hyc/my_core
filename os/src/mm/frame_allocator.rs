@@ -50,7 +50,7 @@ impl FrameAllocator for StackFrameAllocator {
     fn dealloc(&mut self, ppn: PhysPageNum) {
         let ppn = ppn.0;
         // check validity
-        if ppn >= self.current && self.recycled.iter().find(|&v| {*v == ppn}).is_some() {
+        if ppn >= self.current || self.recycled.iter().find(|&v| {*v == ppn}).is_some() {
             panic!("[FrameAllocator::dealloc] Frame ppn = {:#x} has not been allocated!", ppn);
         }else {
             self.recycled.push(ppn);

@@ -64,7 +64,11 @@ pub fn sys_read(fd: usize, buf: *const u8, len: usize) -> isize {
         }
         // release current task TCB to avoid multi-borrow.
         drop(inner);
-        file.read(UserBuffer::new(translated_byte_buffer(token, buf, len))) as isize
+        if let Some(buffers) = translated_byte_buffer(token, buf, len) {
+            file.read(UserBuffer::new(buffers)) as isize
+        } else {
+            -1
+        }
     } else {
         -1
     }
@@ -84,7 +88,11 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
             return -1;
         }
         drop(inner);
-        file.write(UserBuffer::new(translated_byte_buffer(token, buf, len))) as isize
+        if let Some(buffers) = translated_byte_buffer(token, buf, len) {
+            file.write(UserBuffer::new(buffers)) as isize
+        } else {
+            -1
+        }
     } else {
         -1
     }

@@ -366,7 +366,7 @@ impl MemorySet {
                     MapType::Framed,
                     map_perm,
                 );
-                max_end_vpn = map_area.vpn_range.get_end();
+                max_end_vpn = map_area.vpn_range.get_end().max(max_end_vpn);
                 memory_set.push(
                     map_area,
                     Some(&elf.input[ph.offset() as usize..(ph.offset() + ph.file_size()) as usize])
@@ -421,7 +421,7 @@ impl MemorySet {
     }
 
     /// Find a virtual addresss locate in which VMA.
-    pub fn find_vma(&self, va: VirtAddr) -> Option<usize> {
+    pub fn find_vma_idx(&self, va: VirtAddr) -> Option<usize> {
         let vpn: VirtPageNum = va.floor();
         let mut low: usize = 0;
         let mut high: usize = self.areas.len();
@@ -429,7 +429,7 @@ impl MemorySet {
             let mid = low + (high - low) / 2;
             let s = self.areas[mid].vpn_range.get_start();
             let e = self.areas[mid].vpn_range.get_end();
-            match (vpn >= s, vpn <= e) {
+            match (vpn >= s, vpn < e) {
                 (true ,true) => {return Some(mid);}
                 (false, _) => {high = mid;}
                 (_, false) => {low = mid + 1;} 
@@ -448,7 +448,7 @@ impl MemorySet {
         }
         for i in (0..self.areas.len()).rev() {
             let e = self.areas[i].vpn_range.get_end();
-            let mut pre_s =  VirtPageNum(MAX_VPN);
+            let mut pre_s =  VirtAddr(USER_MMAP_TOP).floor();
             if i < self.areas.len() - 1 {
                 pre_s = self.areas[i + 1].vpn_range.get_start();
             }
@@ -459,7 +459,7 @@ impl MemorySet {
                 return None;
             }
         }
-        if start >= VirtPageNum(0) && end <=self.areas[0].vpn_range.get_start() {
+        if start >= VirtPageNum(USER_MMAP_BASE) && end <=self.areas[0].vpn_range.get_start() {
             return Some(0);
         }
         None
@@ -489,18 +489,30 @@ impl MemorySet {
         }
     }
 
-    pub fn find_empty_range(&self, len: usize) -> Option<VPNRange> {
-        let mut pre_e =  VirtPageNum(MAX_VPN);
-        for vma in self.areas.iter(){
-            let s = vma.vpn_range.get_start();
-            let e = vma.vpn_range.get_end();
-            if s.0 >= pre_e.0 + len{
-                return Some(VPNRange::new(pre_e, VirtPageNum(pre_e.0 + len)));
-            }
-            pre_e = e;
+    /// find an empty range of at least [pages].
+    pub fn find_empty_range(&self, pages: usize) -> Option<VPNRange> {
+        if pages == 0 {
+            return None;
         }
-        if MAX_VPN - pre_e.0 >= len {
-            Some(VPNRange::new(pre_e, VirtPageNum(pre_e.0 + len)))
+        let mut cur = VirtAddr(USER_MMAP_BASE).floor();
+        let upper = VirtAddr(USER_STACK_BOTTOM).floor();
+        for area in self.areas.iter() {
+            let s = area.vpn_range.get_start();
+            let e = area.vpn_range.get_end();
+            if cur < s {
+                if cur.0 + pages <= s.0 {
+                    return Some(VPNRange::new(cur, VirtPageNum(cur.0 + pages)));
+                }
+            }
+            if cur < e{
+                cur = e;
+            }
+            if cur.0 + pages > upper.0 {
+                return None;
+            }
+        }
+        if cur.0 + pages <= upper.0 {
+            return Some(VPNRange::new(cur, VirtPageNum(cur.0 + pages)));
         } else {
             None
         }
@@ -570,7 +582,7 @@ impl MemorySet {
 
     /// Handle page fault.
     pub fn page_fault_handler(&mut self, va: VirtAddr, cause: Scause) -> Result<(), ()> {
-        if let Some(vma_idx) = self.find_vma(va) {
+        if let Some(vma_idx) = self.find_vma_idx(va) {
             let required_perm = match cause.cause() {
                 Trap::Exception(Exception::InstructionPageFault) => MapPermission::X,
                 Trap::Exception(Exception::LoadPageFault) => MapPermission::R,

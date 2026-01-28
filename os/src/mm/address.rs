@@ -151,7 +151,8 @@ impl VirtAddr {
     }
 
     pub fn ceil(&self) -> VirtPageNum {
-        VirtPageNum((self.0 - 1 + PAGE_SIZE) / PAGE_SIZE)
+        let addr = self.0.saturating_add(PAGE_SIZE - 1);
+        VirtPageNum(addr / PAGE_SIZE)
     }
 
     pub fn page_offset(&self) -> usize {

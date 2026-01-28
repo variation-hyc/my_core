@@ -4,7 +4,7 @@ use log::*;
 
 
 use crate::task::*;
-use crate::mm::{copy_data_to_user, res_mem, translated_byte_buffer, translated_refmut, translated_str, 
+use crate::mm::{copy_data_to_user, res_mem, translated_refmut, translated_str, 
     current_task_mmap, current_task_munmap};
 use crate::mm::{MemorySet, MapArea, MapPermission, MapType, StepByOne, VPNRange};
 use crate::mm::{PageTable, PageTableEntry, PhysAddr, PhysPageNum, VirtAddr, VirtPageNum};
@@ -55,8 +55,7 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
         &time_val as *const TimeVal as *const u8, 
         core::mem::size_of::<TimeVal>());}
     let token = current_user_token();
-    copy_data_to_user(ts as *const u8, token, data);
-    0
+    copy_data_to_user(ts as *const u8, token, data)
 }
 
 pub fn sys_getpid() -> isize {
@@ -110,6 +109,9 @@ pub fn sys_exec(path: *const u8) -> isize {
 }
 
 pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
+    if len == 0 {
+        return -1;
+    }
     if VirtAddr(start).page_offset() != 0 {
         error!("[SYSCALL mmap]   Start: {:#?} is not aligned with PAGE_SIZE", VirtAddr(start));
         return -1;

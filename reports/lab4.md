@@ -382,7 +382,7 @@ impl MemorySet {
 impl MemorySet {
     /// Handle page fault.
     pub fn page_fault_handler(&mut self, va: VirtAddr, cause: Scause) -> Result<(), ()> {
-        if let Some(vma_idx) = self.find_vma(va) {
+        if let Some(vma_idx) = self.find_vma_idx(va) {
             let required_perm = match cause.cause() {
                 Trap::Exception(Exception::InstructionPageFault) => MapPermission::X,
                 Trap::Exception(Exception::LoadPageFault) => MapPermission::R,

@@ -15,8 +15,8 @@ pub const USER_STACK_TOP: usize = TRAP_CONTEXT_BASE - PAGE_SIZE;
 pub const USER_STACK_BOTTOM: usize = USER_STACK_TOP - USER_STACK_SIZE;
 pub const CLOCK_FREQ:usize = 12500000;
 pub const MEMORY_END: usize = 0x8800_0000;
-pub const MAX_VA: usize = usize::MAX;
-pub const MAX_VPN: usize = MAX_VA >> PAGE_SIZE_BITS;
+pub const USER_MMAP_TOP: usize = USER_STACK_BOTTOM;
+pub const USER_MMAP_BASE: usize = PAGE_SIZE;
 pub const MAX_PROCESS_NUM: usize = 65536;
 
 // #cfg[feature = "board_qemu"]

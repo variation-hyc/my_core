@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use alloc::vec;
 use bitflags::*;
 use log::*;
+use riscv::addr::page;
 
 use crate::mm::{address::{StepByOne, VirtAddr, VirtPageNum, PhysAddr, PhysPageNum}, 
     frame_allocator::{frame_alloc, FrameTracker, FRAME_ALLOCATOR},};
@@ -158,7 +159,7 @@ pub fn translated_byte_buffer (
     token: usize,
     ptr: * const u8,
     len: usize,
-) -> Vec<&'static mut [u8]> {
+) -> Option<Vec<&'static mut [u8]>> {
     let page_table = PageTable::from_token(token);
     let mut start = ptr as usize;
     let mut end = start + len;
@@ -166,7 +167,13 @@ pub fn translated_byte_buffer (
     while start < end {
         let start_va = VirtAddr::from(start);
         let mut vpn = start_va.floor();
-        let ppn = page_table.translate(vpn).unwrap().ppn();
+        let ppn: PhysPageNum;
+        if let Some(pte) = page_table.translate(vpn) {
+            ppn = pte.ppn();
+        } else {
+            error!("[translated_byte_buffer]: Invalid access!");
+            return None;
+        }
         vpn.step();
         let mut end_va: VirtAddr = vpn.into();
         end_va = end_va.min(VirtAddr::from(end));
@@ -177,7 +184,7 @@ pub fn translated_byte_buffer (
         }
         start = end_va.into();
     }
-    v
+    Some(v)
 }
 
 pub struct UserBuffer {

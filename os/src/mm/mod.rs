@@ -21,14 +21,19 @@ pub fn init() {
 }
 
 /// only run this in kernel!
-pub fn copy_data_to_user(ptr: * const u8, token: usize, data: &[u8]){
-    let mut dst_vec = translated_byte_buffer(token, ptr, data.len());
-    let mut start: usize= 0;
-    for (i, dst) in dst_vec.into_iter().enumerate() {
-        let dst_len = dst.len();
-        let src = & data[start..start + dst_len];
-        dst.copy_from_slice(src);
-        start += dst_len;
+pub fn copy_data_to_user(ptr: * const u8, token: usize, data: &[u8]) -> isize {
+    if let Some(mut dst_vec) = translated_byte_buffer(token, ptr, data.len()) {
+        let mut start: usize= 0;
+        for (i, dst) in dst_vec.into_iter().enumerate() {
+            let dst_len = dst.len();
+            let src = & data[start..start + dst_len];
+            dst.copy_from_slice(src);
+            start += dst_len;
+        }
+        0
+    } else {
+        error!("[copy_data_to_user]: Copy failed! Invalid memory access!");
+        -1
     }
 }
 
