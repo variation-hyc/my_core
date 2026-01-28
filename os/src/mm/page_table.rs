@@ -131,10 +131,15 @@ impl PageTable {
     }
 
     /// return a vpn's PTE(not mutable!)
-    pub fn translate(&self ,vpn: VirtPageNum) -> Option<PageTableEntry> {
-        self.find_pte(vpn)
-            .map(|pte| {pte.clone()})
-    }
+  pub fn translate(&self ,vpn: VirtPageNum) -> Option<PageTableEntry> {
+      self.find_pte(vpn).and_then(|pte| {
+          if pte.is_valid() {
+              Some(*pte)
+          } else {
+              None
+          }
+      })
+  }
 
     /// get the physical address from the virtual address
     pub fn translate_va(&self, va: VirtAddr) -> Option<PhysAddr> {

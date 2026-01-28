@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use lazy_static::lazy_static;
 use riscv::register::{satp, scause, scause::*};
 use core::arch::asm;
-use core::mem;
+use core::{error, mem};
 
 use crate::mm::{address::{PhysAddr, PhysPageNum, VirtAddr, VirtPageNum, VPNRange, StepByOne}, 
     frame_allocator::{frame_alloc, FrameTracker, res_mem}, 
@@ -443,25 +443,26 @@ impl MemorySet {
     pub fn locate_extern_range(&self, range: VPNRange) -> Option<usize> {
         let start = range.get_start();
         let end = range.get_end();
-        if self.areas.len() == 0{
-            return Some(0);
+        if start < VirtAddr(USER_MMAP_BASE).floor() || end > VirtAddr(USER_MMAP_TOP).floor() {
+            return None;
         }
-        for i in (0..self.areas.len()).rev() {
-            let e = self.areas[i].vpn_range.get_end();
-            let mut pre_s =  VirtAddr(USER_MMAP_TOP).floor();
-            if i < self.areas.len() - 1 {
-                pre_s = self.areas[i + 1].vpn_range.get_start();
+        let mut cur = VirtAddr(USER_MMAP_BASE).floor();
+        let upper = VirtAddr(USER_MMAP_TOP).floor();
+        for (i, area) in self.areas.iter().enumerate() {
+            let s = area.vpn_range.get_start();
+            let e = area.vpn_range.get_end();
+            if cur < s {
+                if cur <= start && s >= end {
+                    return Some(i);
+                }
             }
-            if e <= start && pre_s >= end{
-                return Some(i + 1);
-            }
-            if e <= start && pre_s < end {
-                return None;
+            if cur < e {
+                cur = e;
             }
         }
-        if start >= VirtPageNum(USER_MMAP_BASE) && end <=self.areas[0].vpn_range.get_start() {
-            return Some(0);
-        }
+        if cur <= start && upper >= end {
+            return Some(self.areas.len())
+        } 
         None
     }
 
@@ -527,7 +528,7 @@ impl MemorySet {
         if start_vpn.0 == 0 { // find a suitable area
             if let Some(ok_range) = self.find_empty_range(pages) {
                 range = ok_range;
-                //println!("range: {:?} to {:?}", range.get_start(), range.get_end());
+                println!("pages:{},range: {:?} to {:?}",pages, range.get_start(), range.get_end());
             }else{
                 return Err(1);
             }

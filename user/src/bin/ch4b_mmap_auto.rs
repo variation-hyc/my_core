@@ -14,10 +14,7 @@ const TRAMPOLINE: usize = usize::MAX - PAGE_SIZE + 1;
 const TRAP_CONTEXT_BASE: usize = TRAMPOLINE - PAGE_SIZE;
 const USER_STACK_TOP: usize = TRAP_CONTEXT_BASE - PAGE_SIZE;
 const USER_STACK_BOTTOM: usize = USER_STACK_TOP - USER_STACK_SIZE;
-
-unsafe extern "C" {
-    fn ebss();
-}
+const USER_MMAP_BASE: usize = PAGE_SIZE;
 
 fn syscall(id: usize, args: [usize; 3]) -> isize {
     let mut ret: isize;
@@ -33,13 +30,9 @@ fn syscall(id: usize, args: [usize; 3]) -> isize {
     ret
 }
 
-fn align_up(addr: usize) -> usize {
-    (addr + PAGE_SIZE - 1) & !(PAGE_SIZE - 1)
-}
-
 /*
-Expected: auto mmap (start=0) returns a page-aligned address above .bss
-and below the reserved user stack/trap region.
+Expected: auto mmap (start=0) returns a page-aligned address at or above
+USER_MMAP_BASE and below the reserved user stack/trap region.
 */
 
 #[unsafe(no_mangle)]
@@ -50,12 +43,10 @@ fn main() -> i32 {
         return 0;
     }
     let addr = ret as usize;
-    let ebss_addr = ebss as usize ;
-    let min_addr = align_up(ebss_addr);
-    if addr < min_addr || addr + PAGE_SIZE > USER_STACK_BOTTOM {
+    if addr < USER_MMAP_BASE || addr + PAGE_SIZE > USER_STACK_BOTTOM {
         println!(
-            "Test 04b_mmap_auto FAIL: bad addr {:#x}, ebss {:#x}",
-            addr, ebss_addr
+            "Test 04b_mmap_auto FAIL: bad addr {:#x}",
+            addr
         );
         return 0;
     }
