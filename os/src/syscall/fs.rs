@@ -7,12 +7,42 @@ use crate::mm::{UserBuffer, translated_byte_buffer, translated_str};
 use crate::sbi::{console_getchar};
 //use crate::config::{USER_STACK_SIZE};
 use crate::{ print, println};
-use crate::fs::{OpenFlags, open_file};
+use crate::fs::{OpenFlags, link_file, unlink_file,open_file, file_exist};
 
 /*
 const FD_STDIN: usize = 0;
 const FD_STDOUT: usize = 1;
  */
+
+/// unlink
+pub fn sys_unlinkat(name: *const u8) -> isize {
+    let token = current_user_token();
+    let name = translated_str(token, name);
+    if !file_exist(name.as_str()) {
+        return -1;
+    }
+    unlink_file(name.as_str());
+    0
+}
+ 
+/// hard link
+pub fn sys_linkat(_old_name: *const u8, _new_name: *const u8) -> isize {
+    let token = current_user_token();
+    let old_name = translated_str(token, _old_name);
+    if !file_exist(old_name.as_str()) {
+        return -1;
+    }
+    let new_name = translated_str(token, _new_name);
+    if new_name == old_name {
+        return 0;
+    }
+    if file_exist(new_name.as_str()) {
+        return -1;
+    }
+    // link file
+    link_file(new_name.as_str(), old_name.as_str());
+    0
+}
 
 /// open a file named [path], returns the file descriptor.
 pub fn sys_open(path: *const u8, flags: u32) -> isize {
@@ -74,7 +104,7 @@ pub fn sys_read(fd: usize, buf: *const u8, len: usize) -> isize {
     }
 }
 
-/// 
+/// write current process's file by [fd], into [buf]
 pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
     let token = current_user_token();
     let task = current_task().unwrap();

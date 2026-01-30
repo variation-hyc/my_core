@@ -153,3 +153,19 @@ pub fn open_file(name: &str, flags: OpenFlags) -> Option<Arc<OSInode>> {
             })
     }
 }
+
+pub fn link_file(name: &str, old_name: &str){
+    assert_ne!(name, old_name, "[link_file]: Try to link itself!");
+    let old_inode_num: u32 = ROOT_INODE.find_inode_id_neatly(old_name)
+        .unwrap_or({panic!("[link_file]: Invalid name!")});
+    ROOT_INODE.link_to_existed(name, old_inode_num);
+}
+
+pub fn unlink_file(name: &str) {
+    assert!(file_exist(name), "[unlink_file]: Try to unlink non-existed file!");
+    ROOT_INODE.unlink_existed(name);
+}
+
+pub fn file_exist(name: &str) -> bool {
+    ROOT_INODE.find_inode_id_neatly(name).is_some()
+}

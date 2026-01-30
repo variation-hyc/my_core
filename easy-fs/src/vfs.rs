@@ -36,7 +36,7 @@ impl Inode {
     /// read file size of this file.
     pub fn file_size(&self) -> usize {
         self.read_disk_inode(|inode| {
-            inode.size as usize
+            inode.size as usize 
         })
     }
 
@@ -55,7 +55,7 @@ impl Inode {
         }
     }
 
-    /// find file named [name].
+    /// Only called by ROOT_INODE. find file named [name].
     pub fn find(&self, name: &str) -> Option<Arc<Inode>> {
         let fs = self.fs.lock();
         self.read_disk_inode(|disk_inode| {
@@ -72,7 +72,7 @@ impl Inode {
         })
     }
 
-    /// find file's inode id with [name] under [disk_inode] dir.
+    /// Only called by ROOT_INODE. find file's inode id with [name] under [disk_inode] dir.
     fn find_inode_id(&self, name: &str, disk_inode: &DiskInode) -> Option<u32> {
         assert!(disk_inode.is_dir(), "Not a Directory!");
         let dir_entries = disk_inode.size as usize / DIRENT_SZ ;
@@ -202,6 +202,45 @@ impl Inode {
         })
     }
 
+    /// find inode id by name directly.
+    pub fn find_inode_id_neatly(&self, name: &str) -> Option<u32> {
+        let _fs = self.fs.lock();
+        self.read_disk_inode(|disk_inode| {
+            self.find_inode_id(name, disk_inode)
+        })
+    }
 
+    /// Only called by ROOT_INODE.
+    pub fn link_to_existed(&self, name: &str, inode_number: u32) {
+        //debug 
+        //assert!(self.find(name).is_none());
+        let _fs = self.fs.lock();
+        let file_count = self.file_size() / DIRENT_SZ;
+        let new_dirent = DirEntry::new(name, inode_number);
+        self.modify_disk_inode(|disk_inode| {
+            let buf = unsafe {
+                core::slice::from_raw_parts(&new_dirent as *const _ as *const u8,
+                    DIRENT_SZ)
+            };
+            disk_inode.write_at(file_count * DIRENT_SZ, buf, &self.block_device);
+        });
+    }
+
+    /// Unlink existed file.
+    pub fn unlink_existed(&self, name: &str) {
+        let _fs = self.fs.lock();
+        self.modify_disk_inode(|disk_inode| {
+            let file_count = self.file_size() / DIRENT_SZ;
+            for i in 0..file_count {
+                let mut dirent = DirEntry::empty();
+                disk_inode.read_at(i * DIRENT_SZ, dirent.as_bytes_mut(), &self.block_device);
+                if dirent.name() == name {
+                    let new_dirent = DirEntry::new(name, 0);
+                    disk_inode.write_at(i*DIRENT_SZ, new_dirent.as_bytes(), &self.block_device);
+                    return ;
+                }
+            }
+        });
+    }
 
 }

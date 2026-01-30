@@ -5,6 +5,7 @@ pub use fs::*;
 pub use process::*;
 use crate::{ task::tasks::TaskInfo};
 
+const SYSCALL_UNLINKAT: usize = 35;
 const SYSCALL_LINKAT: usize = 37;
 const SYSCALL_OPEN: usize = 56;
 const SYSCALL_CLOSE: usize = 57;
@@ -26,7 +27,8 @@ pub const SYSCALL_TASK_INFO: usize = 410;
 
 pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
     match syscall_id {
-        //SYSCALL_LINKAT => sys_linkat(-100, args[0] as *const u8, -100, args[1] as *const u8, 0),
+        SYSCALL_UNLINKAT => sys_unlinkat(args[1] as *const u8),
+        SYSCALL_LINKAT => sys_linkat(args[0] as *const u8,  args[1] as *const u8),
         SYSCALL_OPEN => sys_open(args[0] as *const u8, args[1] as u32),
         SYSCALL_CLOSE => sys_close(args[0] as usize),
         SYSCALL_READ => sys_read(args[0], args[1] as *const u8, args[2]),

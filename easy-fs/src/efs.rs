@@ -110,7 +110,7 @@ impl EasyFileSystem {
         self.inode_bitmap.alloc(&self.block_device).unwrap() as u32        
     } 
 
-    /// Get inode by id
+    /// Get inode position on disk, return (disk block id, block offset) pair.
     pub fn disk_inode_pos(&self, inode_id: u32) -> (u32, usize) {
         let inode_size = core::mem::size_of::<DiskInode>();
         let inodes_per_block = (BLOCK_SIZE / inode_size) as u32;
