@@ -42,6 +42,16 @@ pub extern "C" fn _start() -> ! {
     panic!("unreachable after sys_exit!");
 }
 
+fn clear_bss() {
+    unsafe extern "C" {
+       safe fn sbss();
+       safe fn ebss();
+    }
+    (sbss as usize..ebss as usize).for_each(|a| {
+        unsafe {(a as *mut u8).write_volatile(0);}
+    });
+}
+
 #[linkage = "weak"]
 #[unsafe(no_mangle)]
 fn main() -> i32 {
@@ -91,14 +101,53 @@ impl TaskInfo {
     }
 }
 
-fn clear_bss() {
-    unsafe extern "C" {
-       safe fn sbss();
-       safe fn ebss();
+/// The stat of a inode
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct Stat {
+    /// ID of device containing file
+    pub dev: u64,
+    /// inode number
+    pub ino: u64,
+    /// file type and mode
+    pub mode: StatMode,
+    /// number of hard links
+    pub nlink: u32,
+    /// unused pad
+    pad: [u64; 7],
+}
+
+impl Stat {
+    pub fn new() -> Self {
+        Stat {
+            dev: 0,
+            ino: 0,
+            mode: StatMode::NULL,
+            nlink: 0,
+            pad: [0; 7],
+        }
     }
-    (sbss as usize..ebss as usize).for_each(|a| {
-        unsafe {(a as *mut u8).write_volatile(0);}
-    });
+}
+
+impl Default for Stat {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+bitflags! {
+    /// The mode of a inode
+    /// whether a directory or a file
+    pub struct StatMode: u32 {
+        /// null
+        const NULL  = 0;
+        /// directory
+        const DIR   = 0o040000;
+        /// ordinary regular file
+        const FILE  = 0o100000;
+        /// stdin/stdout.
+        const S_IFCHR =0o020000; 
+    }
 }
 
 /// call sys_open
@@ -112,6 +161,14 @@ bitflags! {
     }
 }
 
+pub fn unlink(name: &str) -> isize {
+    sys_unlinkat(name.as_bytes().as_ptr())
+}
+
+pub fn link(old_name: &str, new_name: &str) -> isize {
+    sys_linkat(old_name.as_bytes().as_ptr(), new_name.as_bytes().as_ptr())
+}
+
 pub fn open(path: &str, flags: OpenFlags) -> isize {
     sys_open(path, flags.bits)
 }
@@ -122,10 +179,17 @@ pub fn close(fd: usize) -> isize {
 
 /// call sys_write
 pub fn write(fd: usize, buf: &[u8]) -> isize { sys_write(fd, buf) }
+
 /// call sys_read
 pub fn read(fd: usize, buf: &mut [u8]) -> isize {sys_read(fd, buf)}
+
+pub fn fstat(fd: usize, st: &Stat) -> isize {
+    sys_fstat(fd, st)
+}
+
 /// call sys_exit
 pub fn exit(exit_code: i32) -> isize { sys_exit(exit_code) }
+
 /// call sys_yield
 pub fn yield_() -> isize { sys_yield()}
 
@@ -211,4 +275,8 @@ pub fn spawn(path: &str) -> isize {
 /// get info of task, including syscall id and times, running time, etc
 pub fn task_info(info: &mut TaskInfo) -> isize {
     sys_task_info(info)
+}
+
+pub fn ls_rt() -> isize {
+    sys_ls_rt()
 }

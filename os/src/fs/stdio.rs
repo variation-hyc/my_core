@@ -1,7 +1,7 @@
 //! Stdin and Stdout.
 use crate::{print, sbi::console_getchar, task::suspend_current_and_run_next};
 
-use super::File;
+use super::{File, Stat, StatMode};
 
 pub struct Stdin;
 pub struct Stdout;
@@ -38,6 +38,13 @@ impl File for Stdin {
     fn write(&self, buf: crate::mm::UserBuffer) -> usize {
         panic!("Can not write to Stdin!");
     }
+
+    fn get_stat(&self) -> Option<Stat> {
+        let mut stat = Stat::default();
+        stat.dev = 1;
+        stat.mode = StatMode::S_IFCHR;
+        Some(stat)
+    }
 }
 
 impl File for Stdout {
@@ -58,5 +65,12 @@ impl File for Stdout {
             print!("{}", core::str::from_utf8(*buffer).unwrap());
         }
         buf.len()
+    }
+
+    fn get_stat(&self) -> Option<Stat> {
+        let mut stat = Stat::default();
+        stat.dev = 1;
+        stat.mode = StatMode::S_IFCHR;
+        Some(stat)
     }
 }

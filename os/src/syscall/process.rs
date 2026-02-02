@@ -55,7 +55,11 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
         &time_val as *const TimeVal as *const u8, 
         core::mem::size_of::<TimeVal>());}
     let token = current_user_token();
-    copy_data_to_user(ts as *const u8, token, data)
+    if copy_data_to_user(ts as *const u8, token, data).is_ok() {
+        0
+    } else {
+        -1
+    }
 }
 
 pub fn sys_getpid() -> isize {

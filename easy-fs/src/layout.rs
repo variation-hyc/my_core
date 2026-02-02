@@ -40,7 +40,7 @@ impl SuperBlock {
     }
 }
 
-const INODE_DIRECT_COUNT: usize = 28; // make DiskInode 128 bytes, a block contains 4 Inode.
+const INODE_DIRECT_COUNT: usize = 27; // make DiskInode 128 bytes, a block contains 4 Inode.
 const INODE_INDIRECT1_COUNT: usize = BLOCK_SIZE /4 ;
 const DIRECT_BOUND: usize = INODE_DIRECT_COUNT;
 const INDIRECT1_BOUND: usize = DIRECT_BOUND + INODE_INDIRECT1_COUNT;
@@ -55,9 +55,10 @@ pub struct DiskInode {
     pub indirect1: u32, // block id of who store indirect1 index.
     pub indirect2: u32,
     type_: DiskInodeType,
+    nlink: u32,
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone, Copy)]
 pub enum DiskInodeType {
     File,
     Directory,
@@ -70,6 +71,7 @@ impl DiskInode {
         self.indirect1 = 0;
         self.indirect2 = 0;
         self.type_ = type_;
+        self.nlink = 1;
     }
 
     pub fn is_dir(&self) -> bool {
@@ -80,12 +82,28 @@ impl DiskInode {
         self.type_ == DiskInodeType::File
     }
 
+    pub fn nlink(&self) -> u32 {
+        self.nlink
+    }
+
+    /// add a link and return nlink now.
+    pub fn add_link_rec(&mut self) -> u32 {
+        self.nlink = self.nlink.saturating_add(1);
+        self.nlink
+    }
+    /// remove a link and return nlink now.
+    pub fn remove_link_rec(&mut self) -> u32 {
+        self.nlink = self.nlink.saturating_sub(1);
+        self.nlink
+    }
+
     /// get the [inner_id] th block's real id .
     pub fn get_block_id(&self, inner_id: u32, block_device: &Arc<dyn BlockDevice>) -> u32 {
         let inner_id = inner_id as usize;
         if inner_id < DIRECT_BOUND { // direct index
             self.direct[inner_id]
         } else if inner_id < INDIRECT1_BOUND{ // indirect1 index  
+            if self.indirect1 == 0 {return 0;}
             get_block_cache(
                 self.indirect1 as usize,
                 Arc::clone(block_device))
@@ -94,6 +112,7 @@ impl DiskInode {
                     indirect1_block_addr[inner_id - DIRECT_BOUND]
                 })
         } else {
+            if self.indirect2 == 0 {return 0;}
             let last = inner_id - INDIRECT1_BOUND;
             let indirect1 = get_block_cache(
                 self.indirect2 as usize,
@@ -116,16 +135,12 @@ impl DiskInode {
     }
 
     pub fn data_blocks_num(&self) -> u32 {
-        Self::_data_blocks_num(self.size)
-    }
-
-    fn _data_blocks_num(size: u32) -> u32 {
-        (size + BLOCK_SIZE as u32 - 1) / BLOCK_SIZE as u32
+        (self.size + BLOCK_SIZE as u32 - 1) / BLOCK_SIZE as u32
     }
 
     /// get numbers of blocks needed including indirect1/2
     pub fn total_blocks_num(size: u32) -> u32 {
-        let blocks = Self::_data_blocks_num(size) as usize;
+        let blocks: usize = ((size + BLOCK_SIZE as u32 - 1) / BLOCK_SIZE as u32) as usize;
         let mut total = blocks;
         // indirect1
         if blocks > DIRECT_BOUND {
@@ -368,6 +383,7 @@ impl DiskInode {
         buf_processed_len
     }
 
+    /// 
     pub fn write_at(
         &mut self, 
         offset: usize,
@@ -376,7 +392,6 @@ impl DiskInode {
     ) -> usize {
         let start_byte: usize = offset;
         let end_byte: usize = offset + buf.len();
-        assert!(end_byte <= self.size as usize, "Oversize!");
         let start_logi_id: usize = start_byte / BLOCK_SIZE;
         let end_logi_id: usize = ( end_byte + BLOCK_SIZE - 1) / BLOCK_SIZE;
         let mut cur_write_offset: usize = start_byte;

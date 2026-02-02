@@ -1,12 +1,9 @@
 #![allow(unused)]
 
-use core::iter::empty;
+use core::{iter::empty};
 use alloc::{string::{String, ToString}, sync::Arc, vec::Vec};
 use spin::{Mutex, MutexGuard};
-use crate::{BlockDevice,
-    block_cache::{self, get_block_cache}, 
-    efs::EasyFileSystem, 
-    layout::{DIRENT_SZ, DirEntry, DiskInode, DiskInodeType}};
+use crate::{BLOCK_SIZE, BlockDevice, block_cache::{self, get_block_cache}, efs::EasyFileSystem, layout::{DIRENT_SZ, DirEntry, DiskInode, DiskInodeType}};
 
 /// Virtual file system layer over easy-fs
 pub struct Inode {
@@ -114,22 +111,27 @@ impl Inode {
         })
     }
 
-    /// increase size to [new_size], get new blocks from ds, then record them in disk_inode.  
+    /// increase size to [new_size], get new blocks from fs, then record them in disk_inode.  
     fn increase_size(
         &self, 
         new_size: u32,
         disk_inode: &mut DiskInode,
         fs: &mut MutexGuard<EasyFileSystem>,
-    ) {
+    ) -> Result<(), ()>{
         if new_size < disk_inode.size {
-            return;
+            return Err(());
         }
         let blocks_needed = disk_inode.blocks_num_needed(new_size);
         let mut v: Vec<u32> = Vec::new();
         for _ in 0..blocks_needed {
-            v.push(fs.alloc_data());
+            if let Some(alloc_blk_id) =fs.alloc_data() {
+                v.push(alloc_blk_id);
+            } else {
+                return Err(());
+            }
         }
         disk_inode.increase_size(new_size, v, &self.block_device);
+        Ok(())
     }
 
     /// create a file under root dir.
@@ -210,37 +212,97 @@ impl Inode {
         })
     }
 
-    /// Only called by ROOT_INODE.
+    /// Only called by ROOT_INODE.Link a file name to existed file.
+    /// Add nlink by 1 first, then create new dirent.
     pub fn link_to_existed(&self, name: &str, inode_number: u32) {
         //debug 
         //assert!(self.find(name).is_none());
-        let _fs = self.fs.lock();
+        let fs = self.fs.lock();
+        let target_inode = {
+                let (block_id, block_offset) = fs.disk_inode_pos(inode_number);
+                Arc::new(Self::new(
+                    block_id,
+                    block_offset,
+                    self.fs.clone(),
+                    self.block_device.clone(),
+                ))
+        };
+        drop(fs);
+        target_inode.modify_disk_inode(|disk_inode| {
+            disk_inode.add_link_rec();
+        });
         let file_count = self.file_size() / DIRENT_SZ;
         let new_dirent = DirEntry::new(name, inode_number);
-        self.modify_disk_inode(|disk_inode| {
-            let buf = unsafe {
-                core::slice::from_raw_parts(&new_dirent as *const _ as *const u8,
-                    DIRENT_SZ)
-            };
-            disk_inode.write_at(file_count * DIRENT_SZ, buf, &self.block_device);
-        });
+        let new_dirent_buf = new_dirent.as_bytes();
+        self.write_at(file_count * DIRENT_SZ, new_dirent_buf);
     }
 
-    /// Unlink existed file.
+    /// Only called by ROOT_INODE.Unlink existed file.
+    /// Erase dirent first, then sub nlink by 1.
+    /// TODO: mark erased part to reuse.
     pub fn unlink_existed(&self, name: &str) {
-        let _fs = self.fs.lock();
+        let mut found: bool = false;
+        let mut target_inode_id: u32 = 0;
+        // erase dirent.
         self.modify_disk_inode(|disk_inode| {
-            let file_count = self.file_size() / DIRENT_SZ;
+            let file_count = disk_inode.size as usize / DIRENT_SZ;
             for i in 0..file_count {
                 let mut dirent = DirEntry::empty();
                 disk_inode.read_at(i * DIRENT_SZ, dirent.as_bytes_mut(), &self.block_device);
                 if dirent.name() == name {
-                    let new_dirent = DirEntry::new(name, 0);
+                    found = true;
+                    target_inode_id = dirent.inode_number();
+                    // let new_dirent = DirEntry::new(name, 0);
+                    let new_dirent = DirEntry::empty();
                     disk_inode.write_at(i*DIRENT_SZ, new_dirent.as_bytes(), &self.block_device);
-                    return ;
+                    break;
                 }
             }
         });
+        assert!(found, "[Inode::unlink_existed]: Invalid file name!");
+        let (block_id, block_offset) = {
+            let fs = self.fs.lock();
+            fs.disk_inode_pos(target_inode_id)
+        };
+        let target_inode = Arc::new(Inode::new(
+            block_id,
+            block_offset,
+            self.fs.clone(),
+            self.block_device.clone(),
+        ));
+        let should_clear = target_inode.modify_disk_inode(|disk_inode| {
+            disk_inode.remove_link_rec();
+            disk_inode.nlink() == 0 
+        });
+        if should_clear {
+            target_inode.clear();
+        }
+    }
+
+    /// get inode id.
+    pub fn inode_id(&self) -> u32 {
+        let inode_size = core::mem::size_of::<DiskInode>();
+        (self.block_id * BLOCK_SIZE + self.block_offset) as u32 / inode_size as u32
+    }
+    
+    /// get file type. Directory or File.
+    pub fn file_type(&self) -> u8 {
+        let _fs = self.fs.lock();
+        self.read_disk_inode(|disk_inode| {
+            if disk_inode.is_dir() {
+                1u8
+            } else {
+                0u8
+            }
+        })
+    }
+
+    /// get nlink.
+    pub fn nlink(&self) -> u32 {
+        let _fs = self.fs.lock();
+        self.read_disk_inode(|disk_inode| {
+            disk_inode.nlink()
+        })
     }
 
 }

@@ -97,7 +97,7 @@ impl EasyFileSystem {
                         1,
                         super_block.inode_bitmap_blocks as usize),
                     data_bitmap: Bitmap::new(1 + inode_total_blocks as usize,
-                        super_block.inode_bitmap_blocks as usize),
+                        super_block.data_bitmap_blocks as usize),
                     inode_area_start_block: 1 + super_block.inode_bitmap_blocks,
                     data_area_start_block: 1 + inode_total_blocks + super_block.data_bitmap_blocks,
                 };
@@ -123,10 +123,13 @@ impl EasyFileSystem {
         self.data_area_start_block + data_block_id
     }
 
-    /// Return a block id , not an id in data area.
-    pub fn alloc_data(&mut self) -> u32 {
-        self.data_bitmap.alloc(&self.block_device).unwrap() as u32 + 
-        self.data_area_start_block
+    /// Alloc a new block. Return a block id , not an id in data area.
+    pub fn alloc_data(&mut self) -> Option<u32> {
+        if let Some(alloc_pos) = self.data_bitmap.alloc(&self.block_device){
+            Some(alloc_pos as u32 + self.data_area_start_block)
+        } else {
+            None
+        }
     }
 
     /// Deallocate a data block

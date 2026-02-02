@@ -3,11 +3,11 @@ use log::*;
 
 //use super::process::sys_exit;
 use crate::task::{current_task, current_user_token, suspend_current_and_run_next};
-use crate::mm::{UserBuffer, translated_byte_buffer, translated_str};
+use crate::mm::{UserBuffer, copy_data_to_user, translated_byte_buffer, translated_str};
 use crate::sbi::{console_getchar};
 //use crate::config::{USER_STACK_SIZE};
 use crate::{ print, println};
-use crate::fs::{OpenFlags, link_file, unlink_file,open_file, file_exist};
+use crate::fs::{OpenFlags, link_file, unlink_file,open_file, file_exist, ls_root,Stat, StatMode};
 
 /*
 const FD_STDIN: usize = 0;
@@ -26,13 +26,15 @@ pub fn sys_unlinkat(name: *const u8) -> isize {
 }
  
 /// hard link
-pub fn sys_linkat(_old_name: *const u8, _new_name: *const u8) -> isize {
+pub fn sys_linkat(old_name: *const u8, new_name: *const u8) -> isize {
     let token = current_user_token();
-    let old_name = translated_str(token, _old_name);
+    let old_name = translated_str(token, old_name);
+    //println!("old name: {}", old_name);
     if !file_exist(old_name.as_str()) {
+        println!("file doesn't exit! {}", old_name);
         return -1;
     }
-    let new_name = translated_str(token, _new_name);
+    let new_name = translated_str(token, new_name);
     if new_name == old_name {
         return 0;
     }
@@ -63,7 +65,7 @@ pub fn sys_open(path: *const u8, flags: u32) -> isize {
 
 // close current process's file by fd.
 pub fn sys_close(fd: usize) -> isize {
-    trace!("kernel: pid{}, sys_close.", current_task().unwrap().pid.0);
+    //trace!("kernel: pid{}, sys_close.", current_task().unwrap().pid.0);
     let task = current_task().unwrap();
     let mut inner = task.inner_exclusive_access();
     if fd >= inner.fd_table.len() {
@@ -126,4 +128,37 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
     } else {
         -1
     }
+}
+
+pub fn sys_fstat(fd: usize, st: *mut Stat) -> isize {
+    let task = current_task().unwrap();
+    let inner = task.inner_exclusive_access();
+    if fd >= inner.fd_table.len() {
+        error!("[sys_fstat]: invalid fd!");
+        return -1;
+    }
+    let file = match &inner.fd_table[fd] {
+        Some(f) => f.clone(),
+        _ => return -1, // bad fd.
+    };
+    drop(inner);
+    let stat = match file.get_stat() {
+        Some(s) => s,
+        None => return -1,
+    };
+    let data = unsafe{
+        core::slice::from_raw_parts(&stat as *const _ as *const u8, core::mem::size_of::<Stat>())
+    };
+    if copy_data_to_user(st as *const u8,
+        current_user_token(),
+        data).is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+
+pub fn sys_ls_rt() -> isize {
+    ls_root();
+    0
 }

@@ -17,4 +17,4 @@ pub const BLOCK_SIZE: usize = 512;
 pub use block_dev::{BlockDevice};
 pub use bitmap::{Bitmap};
 pub use efs::EasyFileSystem;
-pub use vfs::Inode;
+pub use vfs::{Inode};

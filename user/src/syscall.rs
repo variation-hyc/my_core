@@ -1,5 +1,5 @@
 use core::arch::asm;
-use super::{TimeVal};
+use super::{TimeVal, Stat, StatMode};
 use crate::TaskInfo;
 fn syscall(id: usize, args: [usize; 3]) -> isize {
     let mut ret: isize;
@@ -15,10 +15,13 @@ fn syscall(id: usize, args: [usize; 3]) -> isize {
     ret
 }
 
+pub const SYSCALL_UNLINKAT: usize = 35;
+pub const SYSCALL_LINKAT: usize = 37;
 pub const SYSCALL_OPEN: usize = 56;
 pub const SYSCALL_CLOSE: usize = 57;
 pub const SYSCALL_WRITE: usize = 64;
 pub const SYSCALL_READ: usize = 63;
+pub const SYSCALL_FSTAT: usize = 80;
 pub const SYSCALL_EXIT: usize = 93;
 pub const SYSCALL_YIELD: usize = 124;
 pub const SYSCALL_SET_PRIORITY: usize =140;
@@ -32,6 +35,15 @@ pub const SYSCALL_MMAP: usize = 222;
 pub const SYSCALL_WAITPID: usize = 260;
 pub const SYSCALL_SPAWN: usize =400;
 pub const SYSCALL_TASK_INFO: usize = 410;
+pub const SYSCALL_LIST_ROOT: usize = 411;
+
+pub fn sys_unlinkat(name: *const u8) -> isize {
+    syscall(SYSCALL_UNLINKAT, [name as usize, 0, 0])
+}
+
+pub fn sys_linkat(old_name: *const u8, new_name: *const u8) -> isize {
+    syscall(SYSCALL_LINKAT, [old_name as usize, new_name as usize, 0])
+}
 
 pub fn sys_open(path: &str, flags: u32) -> isize {
     syscall(SYSCALL_OPEN, [path.as_ptr() as usize, flags as usize, 0])
@@ -50,6 +62,10 @@ pub fn sys_read(fd: usize, buffer: &mut [u8]) -> isize {
         SYSCALL_READ, 
         [fd, buffer.as_mut_ptr() as usize, buffer.len()]
     )
+}
+
+pub fn sys_fstat(fd: usize, st: & Stat) -> isize {
+    syscall(SYSCALL_FSTAT, [fd, st as *const _ as usize, 0])
 }
 
 pub fn sys_exit(xstate: i32) -> isize {
@@ -105,4 +121,8 @@ pub fn sys_spawn(path: &str) -> isize {
 
 pub fn sys_task_info(info: &mut TaskInfo) -> isize {
     syscall(SYSCALL_TASK_INFO, [info as *const _ as usize, 0, 0])
+}
+
+pub fn sys_ls_rt() -> isize {
+    syscall(SYSCALL_LIST_ROOT, [0, 0, 0])
 }

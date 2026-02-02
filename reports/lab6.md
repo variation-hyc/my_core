@@ -60,4 +60,17 @@ fn foo(&self, var: &mut MyStruct) -> usize{
 
 ### 0.3 TODO
 - 研究Rust的API命名规范。
-- 
+- `assert` 和 `debug_assert` 。降低性能损耗。
+- 对于一般的读写操作，是否考虑不要使用 `Arc::clone()`？理论上只有在跨越生命周期边界的时候（例如fork，新建进程）才需要 `Arc::clone()`，盲目地使用 `Arc::clone()` 会使得资源释放不当。
+- 锁，尽早释放，排除可能的死锁。一定要小心死锁啊！！！`vfs::Inode::unlink_existed`
+- 错误记录：
+```rust 
+// vfs::Inode
+pub fn find_inode_id_neatly(&self, name: &str) -> Option<u32> {
+        let _fs = self.fs.lock();
+        self.read_disk_inode(|disk_inode| {
+            self.find_inode_id(name, disk_inode)
+        })
+}
+```
+- `unwrap_or` 和 `unwrap_or_else` 的区别，以及乱用可能导致的错误！

@@ -2,6 +2,7 @@ use alloc::{sync::Arc, vec::Vec};
 use lazy_static::*;
 use easy_fs::{EasyFileSystem, Inode};
 use crate::{drivers::block::BLOCK_DEVICE, fs::File, mm::UserBuffer, println, sync::UPSafeCell};
+use super::{Stat, StatMode};
 
 pub struct OSInode {
     readable: bool,
@@ -79,6 +80,16 @@ impl File for OSInode {
         }
         total_write_len
     }
+
+    /// lab6 implement.
+    fn get_stat(&self) -> Option<Stat> {
+        let mut stat = Stat::default();
+        let inner = self.inner.exclusive_access();
+        stat.ino = inner.inode.inode_id() as u64;
+        stat.mode = if inner.inode.file_type() == 0 {StatMode::FILE} else {StatMode::DIR};
+        stat.nlink = inner.inode.nlink();
+        Some(stat)
+    }
 }
 
 lazy_static! {
@@ -110,7 +121,7 @@ impl OpenFlags {
     /// return (readable, wirtalbe)
     pub fn read_write(&self) -> (bool, bool) {
         if self.is_empty() {
-            (false, false)
+            (true, false)
         } else if self.contains(Self::WRONLY) {
             (false, true)
         } else{
@@ -156,9 +167,12 @@ pub fn open_file(name: &str, flags: OpenFlags) -> Option<Arc<OSInode>> {
 
 pub fn link_file(name: &str, old_name: &str){
     assert_ne!(name, old_name, "[link_file]: Try to link itself!");
-    let old_inode_num: u32 = ROOT_INODE.find_inode_id_neatly(old_name)
-        .unwrap_or({panic!("[link_file]: Invalid name!")});
-    ROOT_INODE.link_to_existed(name, old_inode_num);
+    //assert!(ROOT_INODE.find(old_name).is_some());
+    if let Some(old_inode_num) = ROOT_INODE.find_inode_id_neatly(old_name) {
+        ROOT_INODE.link_to_existed(name, old_inode_num);
+    } else {
+        panic!("[link_file]: Invalid name! [{}]", old_name)
+    }
 }
 
 pub fn unlink_file(name: &str) {
@@ -168,4 +182,10 @@ pub fn unlink_file(name: &str) {
 
 pub fn file_exist(name: &str) -> bool {
     ROOT_INODE.find_inode_id_neatly(name).is_some()
+}
+
+pub fn ls_root() {
+    for f in ROOT_INODE.ls().iter() {
+        println!("{}", f);
+    }
 }

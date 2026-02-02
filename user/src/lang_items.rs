@@ -1,5 +1,6 @@
 use core::panic::PanicInfo;
 use crate::{println};
+use crate::syscall::sys_exit;
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
@@ -13,5 +14,6 @@ fn panic(info: &PanicInfo) -> ! {
     } else {
         println!("Panicked at {}", info.message());
     }
-    loop{}
+    sys_exit(0);
+    unreachable!();
 }
