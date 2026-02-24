@@ -1,6 +1,7 @@
 #![no_std]
 use riscv::register::sstatus::{self, SPP, Sstatus};
 #[repr(C)]
+#[derive(Debug, Clone, Copy)]
 pub struct TrapContext { // member's order matters ! Must be consistant with trap.S
     pub x: [usize; 32], //x0 - x31
     pub sstatus: Sstatus, //privilege level 

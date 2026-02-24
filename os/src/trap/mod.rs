@@ -3,6 +3,8 @@ pub mod context;
 use core::arch::{global_asm, asm};
 use riscv::register::{stvec, utvec::TrapMode, scause ,scause::*, stval, sie};
 pub use context::TrapContext;
+use crate::task::signal::MAX_SIG;
+use crate::task::signal::SignalFlags;
 use crate::task::*;
 use crate::mm::*;
 use crate::timer::set_next_trigger;
@@ -90,6 +92,8 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
                 stval,
                 current_trap_cx().sepc,
             );
+            current_add_signal(SignalFlags::SIGSEGV);
+            // TODO: delete below?
             // page fault exit code.
             exit_current_and_run_next(-2);
         }
@@ -107,6 +111,8 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
                         stval,
                         current_trap_cx().sepc,
                     );
+                    current_add_signal(SignalFlags::SIGSEGV);
+                    // TODO: delete below?
                     exit_current_and_run_next(-2);
                 }
             }
@@ -114,6 +120,7 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
         Trap::Exception(Exception::IllegalInstruction) => {
             println!("[kernel] IllegalInstruction in application, kernel killed it.");
             // illegal instruction exit code.
+            current_add_signal(SignalFlags::SIGILL);
             exit_current_and_run_next(-3);
         }
         Trap::Interrupt(Interrupt::SupervisorTimer) => {
@@ -124,9 +131,16 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
             panic!("Unsupported trap {:?}, stval = {:#x}!", scause.cause(), stval);
         }
     }   
+    handle_signals();
+    // check error signals (if error then exit)
+    if let Some((errno, msg)) = check_signals_error_of_current() {
+        println!("[kernel] {}", msg);
+        exit_current_and_run_next(errno);
+    }
     //kernel_time_end();     
     trap_return();
 }
+
 
 
 

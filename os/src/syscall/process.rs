@@ -1,11 +1,12 @@
 use core::slice;
-use alloc::sync::Arc;
+use alloc::{sync::Arc, vec::Vec, string::String};
 use log::*;
 
 
+use crate::task::action::SignalAction;
+use crate::task::signal::SignalFlags;
 use crate::task::*;
-use crate::mm::{copy_data_to_user, res_mem, translated_refmut, translated_str, 
-    current_task_mmap, current_task_munmap};
+use crate::mm::{copy_data_to_user, current_task_mmap, current_task_munmap, res_mem, translated_ref, translated_refmut, translated_str};
 use crate::mm::{MemorySet, MapArea, MapPermission, MapType, StepByOne, VPNRange};
 use crate::mm::{PageTable, PageTableEntry, PhysAddr, PhysPageNum, VirtAddr, VirtPageNum};
 //use crate::loader::{get_app_data_by_name};
@@ -14,7 +15,7 @@ use crate::config::{PAGE_SIZE, PAGE_SIZE_BITS};
 use crate::println;
 use crate::fs::{OpenFlags, list_apps, open_file};
 use crate::sbi::shutdown;
-
+use crate::syscall::process::signal::MAX_SIG;
 
 
 #[repr(C)]
@@ -31,7 +32,7 @@ pub fn sys_exit(exit_code: i32) -> ! {
 }
 
 pub fn sys_yield() -> isize {
-    trace!("kernel:pid[{}] sys_yield", current_task().unwrap().pid.0);
+    //trace!("kernel:pid[{}] sys_yield", current_task().unwrap().pid.0);
     suspend_current_and_run_next();
     0
 }
@@ -63,7 +64,7 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
 }
 
 pub fn sys_getpid() -> isize {
-    trace!("kernel: sys_getpid pid:{}", current_task().unwrap().pid.0);
+    //trace!("kernel: sys_getpid pid:{}", current_task().unwrap().pid.0);
     current_task().unwrap().pid.0 as isize
 }
 
@@ -86,7 +87,7 @@ pub fn sys_munmap(start: usize, len: usize) -> isize {
 }
 
 pub fn sys_fork() -> isize {
-    trace!("kernel:pid[{}] sys_fork", current_task().unwrap().pid.0);
+    //trace!("kernel:pid[{}] sys_fork", current_task().unwrap().pid.0);
     let current_task = current_task().unwrap();
     let new_task = current_task.fork();
     let new_pid = new_task.pid.0;
@@ -98,14 +99,24 @@ pub fn sys_fork() -> isize {
 }
 
 /// Load app data from ’path‘ and execute.
-pub fn sys_exec(path: *const u8) -> isize {
+pub fn sys_exec(path: *const u8, mut args: *const usize) -> isize {
     trace!("kernel:pid[{}] sys_exec", current_task().unwrap().pid.0);
     let token = current_user_token();
     let path = translated_str(token, path);
+    let mut args_vec: Vec<String> = Vec::new();
+    loop{
+        let args_ptr = *translated_ref(token, args);
+        if args_ptr == 0 {
+            break;
+        }
+        let arg_str = translated_str(token, args_ptr as *const u8);
+        args_vec.push(arg_str);
+        unsafe{args.add(1)};
+    }
     if let Some(app_inode) = open_file(path.as_str(), OpenFlags::RDONLY) {
         let elf_data = app_inode.read_all();
         let task = current_task().unwrap();
-        task.exec(elf_data.as_slice());
+        task.exec(elf_data.as_slice(), args_vec);
         0
     } else {
         -1
@@ -151,7 +162,7 @@ pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
 /// Else if there is a child process but it is still running, return -2.
 /// Else return pid of recycled child process.
 pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
-    trace!("kernel::pid[{}] sys_waitpid [{}]", current_task().unwrap().pid.0, pid);
+    //trace!("kernel::pid[{}] sys_waitpid [{}]", current_task().unwrap().pid.0, pid);
     let task = current_task().unwrap();
     // find a child process
 
@@ -187,7 +198,7 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
 }
 
 pub fn sys_spawn(path: *const u8) -> isize {
-    trace!("kernel:pid[{}] sys_spawn", current_task().unwrap().pid.0);
+    //trace!("kernel:pid[{}] sys_spawn", current_task().unwrap().pid.0);
     let token = current_user_token();
     let path = translated_str(token, path);
     let current_task = current_task().unwrap();
@@ -205,4 +216,87 @@ pub fn sys_spawn(path: *const u8) -> isize {
 pub fn sys_task_info(info: *mut TaskInfo) -> isize {
     //get_task_info(info)
     0
+}
+
+fn check_sigaction_error(signal: SignalFlags, action: usize, old_action: usize) -> bool {
+    if action == 0
+        || old_action == 0
+        || signal == SignalFlags::SIGKILL
+        || signal == SignalFlags::SIGSTOP
+    {
+        true
+    } else {
+        false
+    }
+}
+
+/// set global signal mask.
+pub fn sys_sigprocmask(mask: u32) -> isize {
+    if let Some(task) = current_task() {
+        let mut inner = task.inner_exclusive_access();
+        let old_mask = inner.signal_mask;
+        if let Some(flag) = SignalFlags::from_bits(mask) {
+            inner.signal_mask = flag;
+            old_mask.bits() as isize
+        } else {
+            -1
+        }  
+    } else {
+        -1
+    }
+} 
+
+/// set signal action in table[signum], and store previous action in old_action.
+pub fn sys_sigaction(
+    signum: u32,
+    action: *const SignalAction,
+    old_action: *mut SignalAction) -> isize {
+        let token = current_user_token();
+        let task = current_task().unwrap();
+        let mut inner = task.inner_exclusive_access();
+        if signum as usize >= MAX_SIG {
+            return -1;
+        }
+        if let Some(flag) = SignalFlags::from_bits(1 << signum) {
+            if !check_sigaction_error(flag, action as usize, old_action as usize) {
+                let prev_action = inner.signal_actions.table[signum as usize];
+                *translated_refmut(token, old_action) = prev_action;
+                inner.signal_actions.table[signum as usize] = *translated_ref(token, action);
+                return 0; 
+            } else {
+                return -1;
+            }
+        } else {
+            return -1;
+        }
+}
+
+/// send signal to process [pid].
+pub fn sys_kill(pid: usize, signum: u32) -> isize {
+    if let Some(task) = pid2task(pid) {
+        if let Some(flag) = SignalFlags::from_bits(1 << signum) {
+            let mut inner = task.inner_exclusive_access();
+            if inner.signals.contains(flag) {
+                return -1;
+            }
+            inner.signals.insert(flag);
+            0
+        } else {
+            -1
+        }
+    } else {
+        -1
+    }
+}
+
+pub fn sys_sigreturn() -> isize {
+    trace!("kernel:pid[{}] sys_sigreturn", current_task().unwrap().pid.0);
+    if let Some(task) = current_task() {
+        let mut inner = task.inner_exclusive_access();
+        let mut trap_ctx = inner.get_trap_cx();
+        *trap_ctx = inner.trap_ctx_backup.unwrap();
+        trap_ctx.x[10] as isize
+    } else {
+        -1
+    }
 }

@@ -1,11 +1,13 @@
 #![no_std]
 use core::cell::RefMut;
+use core::iter::empty;
+use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::task;
 use alloc::vec;
 use alloc::vec::{Vec};
 
-use crate::mm::KERNEL_SPACE;
+use crate::mm::{KERNEL_SPACE, translated_refmut};
 use crate::mm::address::{PhysPageNum, VirtAddr};
 use crate::mm::memory_set::{MemorySet, MapPermission};
 use crate::sync::up::UPSafeCell;
@@ -13,6 +15,8 @@ use super::{pid_alloc, KernelStack, PidHandle, TaskContext, SchedEntity};
 use crate::trap::{trap_handler, TrapContext};
 use crate::{config::*, println};
 use crate::fs::{File, Stdin, Stdout};
+use crate::task::signal::{MAX_SIG, SignalFlags};
+use crate::task::action::SignalActions;
 
 #[derive(Copy, Clone, PartialEq)]
 pub enum TaskStatus {
@@ -22,6 +26,7 @@ pub enum TaskStatus {
     Exited, // 已退出
     Zombie,
 }
+
 
 pub struct TaskControlBlock {
     // immutable
@@ -71,7 +76,15 @@ impl TaskControlBlock {
                         // 1 -> Stdout,
                         Some(Arc::new(Stdout)),
                         // 2 -> Stderr, (TODO),
-                    ]
+                        Some(Arc::new(Stdout)),
+                    ],
+                    signal_mask: SignalFlags::empty(),
+                    signal_actions: SignalActions::default(),
+                    signals: SignalFlags::empty(),
+                    killed: false,
+                    frozen: false,
+                    handling_sig: -1,
+                    trap_ctx_backup: None,
                 })
             }
         };
@@ -87,14 +100,38 @@ impl TaskControlBlock {
     }
 
     /// Load a new elf to replace the original application address space and start execution.
-    pub fn exec(&self, elf_data: &[u8]) {
+    pub fn exec(&self, elf_data: &[u8], args: Vec<String>) {
         // memory_set with elf program headers/trampoline/trap context/user stack
-        let (memory_set, user_sp, entry_point) = MemorySet::from_elf(elf_data);
+        let (memory_set, mut user_sp, entry_point) = MemorySet::from_elf(elf_data);
         let trap_cx_ppn = memory_set
             .translate(VirtAddr::from(TRAP_CONTEXT_BASE).into())
             .unwrap()
             .ppn();
-
+        // reserve space for args pointers and 0 end.
+        user_sp -= (args.len() + 1);
+        // get phys addr of each arg.
+        let mut argv: Vec<&mut usize> = (0..args.len())
+            .map(|arg|{
+                translated_refmut(memory_set.token(),
+                (user_sp + arg * core::mem::size_of::<usize>()) as *mut usize)
+            })
+            .collect();
+        *argv[args.len()] = 0;
+        // reserve space for each arg, and fill each byte.
+        for i in 0..args.len(){
+            user_sp -= (args[i].len() + 1);
+            *argv[i] = user_sp;
+            let mut p = user_sp;
+            for byte in args[i].as_bytes(){
+                *translated_refmut(memory_set.token(),
+                 p as *mut u8) = *byte;
+                p += 1;
+            }
+            *translated_refmut(memory_set.token(),
+            p as *mut u8) = 0u8;
+        }
+        // make the user_sp aligned to 8B for k210 platform
+        user_sp -= user_sp % core::mem::size_of::<usize>();
         // **** access inner exclusively
         let mut inner = self.inner_exclusive_access();
         // substitute memory_set
@@ -153,6 +190,13 @@ impl TaskControlBlock {
                 kernel_time: 0,
                 user_time: 0,
                 fd_table: new_fd_table,
+                signal_actions: parent_inner.signal_actions.clone(),
+                signal_mask: parent_inner.signal_mask.clone(),
+                signals: parent_inner.signals.clone(),
+                killed: false,
+                frozen: false,
+                handling_sig: -1,
+                trap_ctx_backup: None,
             })},
         });
         // add child
@@ -200,8 +244,15 @@ impl TaskControlBlock {
                     // 1 -> Stdout,
                     Some(Arc::new(Stdout)),
                     // 2 -> Stderr,
-                    // TODO
-                ]
+                    Some(Arc::new(Stdout)),
+                ],
+                signal_actions: SignalActions::default(),
+                signal_mask: SignalFlags::empty(),
+                signals: SignalFlags::empty(),
+                killed: false,
+                frozen: false,
+                handling_sig: -1,
+                trap_ctx_backup: None,
             })},
         });
         let mut inner = task_control_block.inner_exclusive_access();
@@ -241,6 +292,14 @@ pub struct TaskControlBlockInner {
     pub user_time: usize,
     //pub syscall_times: [u8; MAX_SYSCALL_NUM],
     pub fd_table: Vec<Option<Arc<dyn File + Send + Sync>>>,
+    pub signal_mask: SignalFlags,
+    pub signal_actions: SignalActions,
+    pub signals: SignalFlags,
+    pub killed: bool,
+    pub frozen: bool,
+    // the signal which is being handling.
+    pub handling_sig: isize,
+    pub trap_ctx_backup: Option<TrapContext>,
 }
 
 impl TaskControlBlockInner {

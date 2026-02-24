@@ -1,6 +1,6 @@
 use core::arch::asm;
 use super::{TimeVal, Stat, StatMode};
-use crate::TaskInfo;
+use crate::{SignalAction, TaskInfo};
 fn syscall(id: usize, args: [usize; 3]) -> isize {
     let mut ret: isize;
     unsafe {
@@ -14,16 +14,21 @@ fn syscall(id: usize, args: [usize; 3]) -> isize {
     }
     ret
 }
-
+pub const SYSCALL_DUP: usize = 24;
 pub const SYSCALL_UNLINKAT: usize = 35;
 pub const SYSCALL_LINKAT: usize = 37;
 pub const SYSCALL_OPEN: usize = 56;
 pub const SYSCALL_CLOSE: usize = 57;
+pub const SYSCALL_PIPE: usize = 59;
 pub const SYSCALL_WRITE: usize = 64;
 pub const SYSCALL_READ: usize = 63;
 pub const SYSCALL_FSTAT: usize = 80;
 pub const SYSCALL_EXIT: usize = 93;
 pub const SYSCALL_YIELD: usize = 124;
+pub const SYSCALL_KILL: usize = 129;
+pub const SYSCALL_SIGACTION: usize = 134;
+const SYSCALL_SIGPROCMASK: usize = 135;
+const SYSCALL_SIGRETURN: usize = 139;
 pub const SYSCALL_SET_PRIORITY: usize =140;
 pub const SYSCALL_SHUTDOWN: usize = 142;
 pub const SYSCALL_GET_TIME: usize = 169;
@@ -36,6 +41,10 @@ pub const SYSCALL_WAITPID: usize = 260;
 pub const SYSCALL_SPAWN: usize =400;
 pub const SYSCALL_TASK_INFO: usize = 410;
 pub const SYSCALL_LIST_ROOT: usize = 411;
+
+pub fn sys_dup(fd: usize) -> isize {
+    syscall(SYSCALL_DUP, [fd, 0, 0])
+}
 
 pub fn sys_unlinkat(name: *const u8) -> isize {
     syscall(SYSCALL_UNLINKAT, [name as usize, 0, 0])
@@ -51,6 +60,10 @@ pub fn sys_open(path: &str, flags: u32) -> isize {
 
 pub fn sys_close(fd: usize) -> isize {
     syscall(SYSCALL_CLOSE, [fd, 0, 0])
+}
+
+pub fn sys_pipe(pipe_fd: &mut [usize]) -> isize {
+    syscall(SYSCALL_PIPE, [pipe_fd.as_mut_ptr() as usize, 0, 0])
 }
 
 pub fn sys_write(fd: usize, buffer: &[u8]) -> isize {
@@ -125,4 +138,24 @@ pub fn sys_task_info(info: &mut TaskInfo) -> isize {
 
 pub fn sys_ls_rt() -> isize {
     syscall(SYSCALL_LIST_ROOT, [0, 0, 0])
+}
+
+pub fn sys_kill(pid: usize, signum: i32) -> isize {
+    syscall(SYSCALL_KILL, [pid, signum as usize, 0])
+}
+
+pub fn sys_sigaction(
+    signum: i32,
+    action: *const SignalAction,
+    old_action: *mut SignalAction,
+) -> isize {
+    syscall(SYSCALL_SIGACTION, [signum as usize, action as usize, old_action as usize])
+}
+
+pub fn sys_sigreturn() -> isize {
+    syscall(SYSCALL_SIGRETURN, [0, 0, 0])
+}
+
+pub fn sys_sigprocmask(mask: u32) -> isize {
+    syscall(SYSCALL_SIGPROCMASK, [mask as usize, 0, 0])
 }

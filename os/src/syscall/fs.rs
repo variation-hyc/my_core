@@ -3,11 +3,11 @@ use log::*;
 
 //use super::process::sys_exit;
 use crate::task::{current_task, current_user_token, suspend_current_and_run_next};
-use crate::mm::{UserBuffer, copy_data_to_user, translated_byte_buffer, translated_str};
+use crate::mm::{UserBuffer, copy_data_to_user, translated_byte_buffer, translated_refmut, translated_str};
 use crate::sbi::{console_getchar};
 //use crate::config::{USER_STACK_SIZE};
 use crate::{ print, println};
-use crate::fs::{OpenFlags, link_file, unlink_file,open_file, file_exist, ls_root,Stat, StatMode};
+use crate::fs::{OpenFlags, link_file, unlink_file,open_file, file_exist, ls_root,Stat, StatMode, make_pipe};
 
 /*
 const FD_STDIN: usize = 0;
@@ -77,6 +77,39 @@ pub fn sys_close(fd: usize) -> isize {
         0
     }
 
+}
+
+pub fn sys_pipe(pipe_fd: *mut usize) -> isize {
+    let token = current_user_token();
+    let task = current_task().unwrap();
+    let mut inner = task.inner_exclusive_access();
+    let (read_end, write_end) = make_pipe();
+    // Attention! Must write fd_table right after alloc fd.
+    let read_fd = inner.alloc_fd();
+    inner.fd_table[read_fd] = Some(read_end);
+    let write_fd = inner.alloc_fd();
+    inner.fd_table[write_fd] = Some(write_end);
+    drop(inner);
+    *translated_refmut(token, pipe_fd) = read_fd;
+    *translated_refmut(token, unsafe{pipe_fd.add(1)}) = write_fd;
+    0
+}
+
+/// alloc a new fd of file [fd].
+pub fn sys_dup(fd: usize) -> isize {
+    let token = current_user_token();
+    let task = current_task().unwrap();
+    let mut inner = task.inner_exclusive_access();
+    if fd >= inner.fd_table.len(){
+        return -1;
+    }
+    if let Some(file) = &inner.fd_table[fd] {
+        let file = file.clone();
+        let new_fd = inner.alloc_fd();
+        inner.fd_table[new_fd] = Some(file);
+        return new_fd as isize;
+    }
+    return -1;
 }
 
 /// read current process's file by [fd], into [buf]

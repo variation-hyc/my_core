@@ -2,6 +2,7 @@ use crate::mm::UserBuffer;
 
 mod inode;
 mod stdio;
+mod pipe;
 
 pub trait File: Send + Sync {
     // Is readable?
@@ -73,3 +74,4 @@ bitflags! {
 
 pub use stdio::{Stdin, Stdout};
 pub use inode::{list_apps, open_file, link_file, unlink_file, file_exist, ls_root, OpenFlags, OSInode};
+pub use pipe::{make_pipe};

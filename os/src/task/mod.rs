@@ -19,6 +19,8 @@ pub mod tasks;
 pub mod pid;
 pub mod manager;
 pub mod processor;
+pub mod action;
+pub mod signal;
 
 pub use tasks::*;
 pub use context::*;
@@ -26,6 +28,8 @@ pub use pid::*;
 pub use manager::*;
 pub use processor::*;
 pub use switch::*;
+pub use action::{SignalAction, SignalActions};
+pub use signal::{SignalFlags, MAX_SIG};
 
 /*
 impl TaskManager {
@@ -103,6 +107,7 @@ pub fn exit_current_and_run_next(exit_code: i32) {
         );
         panic!("All applications completed!");
     }
+    remove_from_pid2task(pid);
     let mut task_inner = task.inner_exclusive_access();
     task_inner.task_status = TaskStatus::Zombie;
     task_inner.exit_code = exit_code;
@@ -123,4 +128,111 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     drop(task);
     let mut _unused = TaskContext::zero_init();
     schedule(&mut _unused as *mut _);
+}
+
+pub fn current_add_signal(signal: SignalFlags) {
+    let task = current_task().unwrap();
+    let mut inner = task.inner_exclusive_access();
+    inner.signals.insert(signal);
+}
+
+/// Handle signals, called by trap_handler.
+pub fn handle_signals() {
+    loop {
+        check_pending_signals();
+        let (frozen, killed) = {
+            let task = current_task().unwrap();
+            let inner = task.inner_exclusive_access();
+            (inner.frozen, inner.killed)
+        };
+        if !frozen || killed {
+            break;
+        }
+        suspend_current_and_run_next();
+    }
+}
+
+/// check and execute pending signals. 
+fn check_pending_signals() {
+    for sig in 0..MAX_SIG + 1 {
+        let signal = SignalFlags::from_bits(1 << sig).unwrap();
+        let task = current_task().unwrap();
+        let inner = task.inner_exclusive_access();
+        // check validity.
+        if inner.signals.contains(signal) && (!inner.signal_mask.contains(signal)) {
+            let mut masked = true;
+            let hanlding_sig = inner.handling_sig;
+            // check if it is masked by current handing signal.
+            if hanlding_sig == -1 {
+                masked = false;
+            } else {
+                if !inner.signal_actions.table[hanlding_sig as usize]
+                    .mask
+                    .contains(signal) 
+                {
+                    masked = false;
+                }
+            }
+            if !masked {
+                drop(inner);
+                drop(task);
+                if signal == SignalFlags::SIGKILL 
+                    || signal == SignalFlags::SIGSTOP
+                    || signal == SignalFlags::SIGCONT
+                    || signal == SignalFlags::SIGDEF 
+                {
+                    // this signal is a kernel signal.
+                    call_kernel_signal_handler(signal);
+                } else {
+                    call_user_signal_handler(sig, signal);
+                }
+            }
+        }
+    }
+}
+
+pub fn check_signals_error_of_current() -> Option<(i32, &'static str)> {
+    let task = current_task().unwrap();
+    let inner = task.inner_exclusive_access();
+    inner.signals.check_error()
+}
+
+pub fn call_kernel_signal_handler(signal: SignalFlags) {
+    let task = current_task().unwrap();
+    let mut inner = task.inner_exclusive_access();
+    match signal {
+        SignalFlags::SIGSTOP => {
+            inner.frozen = true;
+            inner.signals.remove(SignalFlags::SIGSTOP);
+        }
+        SignalFlags::SIGCONT => {
+            inner.signals.remove(SignalFlags::SIGCONT);
+            inner.frozen = false;
+        }
+        _ => {
+            inner.killed = true;
+        }
+    }
+}
+
+pub fn call_user_signal_handler(sig: usize, signal: SignalFlags) {
+    let task = current_task().unwrap();
+    let mut inner = task.inner_exclusive_access();
+    let handler = inner.signal_actions.table[sig].handler;
+    if handler != 0 {
+        inner.handling_sig = sig as isize;
+        inner.signals.remove(signal);
+
+        // backup trap context.
+        let mut trap_ctx = inner.get_trap_cx();
+        inner.trap_ctx_backup = Some(*trap_ctx);
+
+        trap_ctx.sepc = handler;
+
+        // put args (a0), which is the signal recieved by routine.
+        trap_ctx.x[10] = sig;
+    } else {
+        // default action
+        println!("[K] task/call_user_signal_handler: default action: ignore it or kill process");
+    }
 }
