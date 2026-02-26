@@ -418,3 +418,11 @@ pub fn sigprocmask(mask: u32) -> isize {
 pub fn sigreturn() -> isize {
     sys_sigreturn()
 }
+
+pub fn mailread(buf: *mut u8, len: usize) -> isize {
+    sys_mailread(buf, len)
+}
+
+pub fn mailwrite(pid: usize, buf: *mut u8, len: usize) -> isize {
+    sys_mailwrite(pid, buf, len)
+}

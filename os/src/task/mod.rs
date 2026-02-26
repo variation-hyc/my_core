@@ -21,6 +21,7 @@ pub mod manager;
 pub mod processor;
 pub mod action;
 pub mod signal;
+pub mod mail;
 
 pub use tasks::*;
 pub use context::*;

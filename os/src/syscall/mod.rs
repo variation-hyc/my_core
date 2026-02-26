@@ -30,6 +30,8 @@ const SYSCALL_EXEC: usize = 221;
 const SYSCALL_MMAP: usize = 222;
 const SYSCALL_WAITPID: usize = 260;
 const SYSCALL_SPAWN: usize =400;
+const SYSCALL_MAILREAD: usize = 401;
+const SYSCALL_MAILWRITE: usize = 402;
 pub const SYSCALL_TASK_INFO: usize = 410;
 const SYSCALL_LIST_ROOT: usize = 411;
 
@@ -64,6 +66,8 @@ pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
         SYSCALL_SPAWN => sys_spawn(args[0]as *const u8),
         SYSCALL_TASK_INFO => sys_task_info(args[0] as *mut TaskInfo),
         SYSCALL_LIST_ROOT => sys_ls_rt(),
+        SYSCALL_MAILREAD => sys_mailread(args[0] as *mut u8, args[1]),
+        SYSCALL_MAILWRITE => sys_mailwrite(args[0], args[1] as *mut u8, args[2]),
         _ => panic!("Unsupported syscall_id: {}", syscall_id),
     }
 }

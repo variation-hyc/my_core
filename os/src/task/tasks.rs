@@ -11,6 +11,7 @@ use crate::mm::{KERNEL_SPACE, translated_refmut};
 use crate::mm::address::{PhysPageNum, VirtAddr};
 use crate::mm::memory_set::{MemorySet, MapPermission};
 use crate::sync::up::UPSafeCell;
+use crate::task::mail::MailBox;
 use super::{pid_alloc, KernelStack, PidHandle, TaskContext, SchedEntity};
 use crate::trap::{trap_handler, TrapContext};
 use crate::{config::*, println};
@@ -85,6 +86,7 @@ impl TaskControlBlock {
                     frozen: false,
                     handling_sig: -1,
                     trap_ctx_backup: None,
+                    mailbox: MailBox::new(),
                 })
             }
         };
@@ -199,6 +201,7 @@ impl TaskControlBlock {
                 frozen: false,
                 handling_sig: -1,
                 trap_ctx_backup: None,
+                mailbox: MailBox::new(),
             })},
         });
         // add child
@@ -255,6 +258,7 @@ impl TaskControlBlock {
                 frozen: false,
                 handling_sig: -1,
                 trap_ctx_backup: None,
+                mailbox: MailBox::new(),
             })},
         });
         let mut inner = task_control_block.inner_exclusive_access();
@@ -302,6 +306,7 @@ pub struct TaskControlBlockInner {
     // the signal which is being handling.
     pub handling_sig: isize,
     pub trap_ctx_backup: Option<TrapContext>,
+    pub mailbox: MailBox,
 }
 
 impl TaskControlBlockInner {

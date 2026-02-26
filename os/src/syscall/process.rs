@@ -6,7 +6,7 @@ use log::*;
 use crate::task::action::SignalAction;
 use crate::task::signal::SignalFlags;
 use crate::task::*;
-use crate::mm::{copy_data_to_user, current_task_mmap, current_task_munmap, res_mem, translated_ref, translated_refmut, translated_str};
+use crate::mm::{UserBuffer, copy_data_to_user, current_task_mmap, current_task_munmap, res_mem, translated_byte_buffer, translated_ref, translated_refmut, translated_str};
 use crate::mm::{MemorySet, MapArea, MapPermission, MapType, StepByOne, VPNRange};
 use crate::mm::{PageTable, PageTableEntry, PhysAddr, PhysPageNum, VirtAddr, VirtPageNum};
 //use crate::loader::{get_app_data_by_name};
@@ -16,6 +16,7 @@ use crate::println;
 use crate::fs::{OpenFlags, list_apps, open_file};
 use crate::sbi::shutdown;
 use crate::syscall::process::signal::MAX_SIG;
+use crate::task::mail::{MES_CAP, MES_LEN};
 
 
 #[repr(C)]
@@ -301,5 +302,82 @@ pub fn sys_sigreturn() -> isize {
         trap_ctx.x[10] as isize
     } else {
         -1
+    }
+}
+
+/// read a message from mail box into `buf`. When `len` is 0, 
+/// if mailbox is empty, return -1, otherwise return 0.
+/// When 'len' is not 0, read `len.min(MES_len)`. 
+pub fn sys_mailread(buf: *mut u8, len: usize) -> isize {
+    let token = current_user_token();
+    let task = current_task().unwrap();
+    let task_inner = task.inner_exclusive_access();
+    if len == 0{
+        if task_inner.mailbox.available_read() == 0 {
+            return -1;
+        } else {
+            return 0;
+        }
+    } else {
+        let read_len = len.min(MES_LEN);
+        let read_str = task_inner.mailbox.read();
+        let read_str = read_str.as_bytes();
+        let buffers = translated_byte_buffer(token, buf, len);
+        if buffers.is_none() {
+            error!("[sys_mailread]: Invalid buf!");
+            return -2;
+        }
+        let mut dst_buf_iter = UserBuffer {
+            buffers: buffers.unwrap()
+        }.into_iter();
+        for i in 0..read_len {
+            if let Some(byte) = dst_buf_iter.next() {
+                unsafe {*byte = read_str[i];}
+            } else {
+                return i as isize;
+            }
+        }
+        read_len as isize
+    }
+}
+
+pub fn sys_mailwrite(pid: usize, buf: *mut u8, len: usize) -> isize {
+    let token = current_user_token();
+    let task = current_task().unwrap();
+    let task_inner = task.inner_exclusive_access();
+    /// no write, check if mailbox is full.
+    if len == 0{
+        if task_inner.mailbox.available_write() == 0{
+            return -1;
+        } else {
+            return 0;
+        }
+    } else {
+        if let Some(reciever) = pid2task(pid) {
+            let buffers = translated_byte_buffer(token, buf, len);
+            if buffers.is_none() {
+                error!("[sys_mailwrite]: Invalid buf!");
+                return -2;
+            }
+            let mut write_buf_iter = UserBuffer {
+                buffers: buffers.unwrap()
+            }.into_iter();
+            let write_len = len.min(MES_LEN);
+            let reciever_inner = reciever.inner_exclusive_access();
+            let mut write_slice = [0u8; MES_LEN];
+            for i in 0..write_len {
+                if let Some(byte) = write_buf_iter.next() {
+                    unsafe {write_slice[i] = *byte;}
+                } else {
+                    break;
+                }
+            }
+            let slice = &write_slice[0..write_len];
+            reciever_inner.mailbox.write(slice);
+            return write_len as isize;
+        } else {
+            error!("Invalid pid {}", pid);
+            return -2;
+        }
     }
 }

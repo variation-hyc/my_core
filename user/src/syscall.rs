@@ -39,6 +39,8 @@ pub const SYSCALL_EXEC: usize = 221;
 pub const SYSCALL_MMAP: usize = 222;
 pub const SYSCALL_WAITPID: usize = 260;
 pub const SYSCALL_SPAWN: usize =400;
+pub const SYSCALL_MAILREAD: usize = 401;
+pub const SYSCALL_MAILWRITE: usize = 402;
 pub const SYSCALL_TASK_INFO: usize = 410;
 pub const SYSCALL_LIST_ROOT: usize = 411;
 
@@ -158,4 +160,12 @@ pub fn sys_sigreturn() -> isize {
 
 pub fn sys_sigprocmask(mask: u32) -> isize {
     syscall(SYSCALL_SIGPROCMASK, [mask as usize, 0, 0])
+}
+
+pub fn sys_mailread(buf: *mut u8, len: usize) -> isize {
+    syscall(SYSCALL_MAILREAD, [buf as usize, len, 0])
+}
+
+pub fn sys_mailwrite(pid: usize, buf: *mut u8, len: usize) -> isize {
+    syscall(SYSCALL_MAILWRITE, [pid, buf as usize, len])
 }

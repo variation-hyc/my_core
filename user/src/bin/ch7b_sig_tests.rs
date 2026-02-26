@@ -191,7 +191,6 @@ pub fn main() -> i32 {
         println!("Testing {}", test.1);
         if !run(test.0) {
             fail_num += 1;
-        } else {
             println!("TEST {} FAILED", i);
         }
     }
