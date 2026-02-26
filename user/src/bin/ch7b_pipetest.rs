@@ -9,7 +9,7 @@ use user_lib::{close, fork, pipe, read, wait, write};
 static STR: &str = "Hello, world!";
 
 #[unsafe(no_mangle)]
-pub fn main() -> i32 {
+pub fn main(_argc: usize, _argv: &[&str]) -> i32 {
     // create pipe
     let mut pipe_fd = [0usize; 2];
     pipe(&mut pipe_fd);

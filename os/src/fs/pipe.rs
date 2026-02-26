@@ -36,7 +36,9 @@ impl File for Pipe {
         self.writable
     }
 
-    
+    /// read from a pipe. If there is avaliable bytes in ring buffer, read as much as it can.
+    /// If there is no avaliable bytes, and there is a valid write end, then block wait until
+    /// write end writes.
     fn read(&self, mut buf: crate::mm::UserBuffer) -> usize {
         assert!(self.readable);
         assert!(!self.writable);
@@ -69,6 +71,7 @@ impl File for Pipe {
     }
      
 
+    /// 
     fn write(&self, buf: crate::mm::UserBuffer) -> usize {
         assert!(self.writable);
         assert!(!self.readable);

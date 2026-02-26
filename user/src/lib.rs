@@ -31,14 +31,15 @@ pub fn handle_alloc_error(layout: core::alloc::Layout) -> ! {
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.entry")]
-pub extern "C" fn _start() -> ! {
+pub extern "C" fn _start(argc: usize, argv: usize) -> ! {
     clear_bss();
     unsafe {
         let heap_start = &raw mut HEAP_SPACE as *mut u8;
         HEAP.lock()
             .init(heap_start as usize, USER_HEAP_SIZE);
     }
-    exit(main());
+    let args = parse_args(argc, argv);
+    exit(main(argc, args.as_slice()));
     panic!("unreachable after sys_exit!");
 }
 
@@ -54,8 +55,27 @@ fn clear_bss() {
 
 #[linkage = "weak"]
 #[unsafe(no_mangle)]
-fn main() -> i32 {
+fn main(_argc: usize, _argv: &[&str]) -> i32 {
     panic!("Cannot find main!");
+}
+
+fn parse_args(argc: usize, argv: usize) -> Vec<&'static str> {
+    let mut args: Vec<&'static str> = Vec::new();
+    for i in 0..argc {
+        let ptr = unsafe {
+            *((argv + i * core::mem::size_of::<usize>()) as *const usize)
+        } as *const u8;
+        let mut len = 0usize;
+        unsafe {
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = core::slice::from_raw_parts(ptr, len);
+            let s = core::str::from_utf8(slice).unwrap();
+            args.push(s);
+        }
+    }
+    args
 }
 
 #[repr(C)]
@@ -289,6 +309,39 @@ pub fn ls_rt() -> isize {
     sys_ls_rt()
 }
 
+pub const SIGDEF: i32 = 0; // Default signal handling
+pub const SIGHUP: i32 = 1;
+pub const SIGINT: i32 = 2;
+pub const SIGQUIT: i32 = 3;
+pub const SIGILL: i32 = 4;
+pub const SIGTRAP: i32 = 5;
+pub const SIGABRT: i32 = 6;
+pub const SIGBUS: i32 = 7;
+pub const SIGFPE: i32 = 8;
+pub const SIGKILL: i32 = 9;
+pub const SIGUSR1: i32 = 10;
+pub const SIGSEGV: i32 = 11;
+pub const SIGUSR2: i32 = 12;
+pub const SIGPIPE: i32 = 13;
+pub const SIGALRM: i32 = 14;
+pub const SIGTERM: i32 = 15;
+pub const SIGSTKFLT: i32 = 16;
+pub const SIGCHLD: i32 = 17;
+pub const SIGCONT: i32 = 18;
+pub const SIGSTOP: i32 = 19;
+pub const SIGTSTP: i32 = 20;
+pub const SIGTTIN: i32 = 21;
+pub const SIGTTOU: i32 = 22;
+pub const SIGURG: i32 = 23;
+pub const SIGXCPU: i32 = 24;
+pub const SIGXFSZ: i32 = 25;
+pub const SIGVTALRM: i32 = 26;
+pub const SIGPROF: i32 = 27;
+pub const SIGWINCH: i32 = 28;
+pub const SIGIO: i32 = 29;
+pub const SIGPWR: i32 = 30;
+pub const SIGSYS: i32 = 31;
+
 bitflags! {
     pub struct SignalFlags: i32 {
         const SIGDEF = 1; // Default signal handling
@@ -331,6 +384,15 @@ bitflags! {
 pub struct SignalAction {
     pub handler: usize,
     pub mask: SignalFlags,
+}
+
+impl Default for SignalAction {
+    fn default() -> Self {
+        Self {
+            handler: 0,
+            mask: SignalFlags::empty(),
+        }
+    }
 }
 
 pub fn kill(pid: usize, signum: i32) -> isize{

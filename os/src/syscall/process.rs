@@ -111,14 +111,17 @@ pub fn sys_exec(path: *const u8, mut args: *const usize) -> isize {
         }
         let arg_str = translated_str(token, args_ptr as *const u8);
         args_vec.push(arg_str);
-        unsafe{args.add(1)};
+        // advance to next argv entry
+        unsafe { args = args.add(1) };
     }
     if let Some(app_inode) = open_file(path.as_str(), OpenFlags::RDONLY) {
         let elf_data = app_inode.read_all();
         let task = current_task().unwrap();
+        let argc = args_vec.len();
         task.exec(elf_data.as_slice(), args_vec);
-        0
+        argc as isize
     } else {
+        error!("No file named {}!", path.as_str());
         -1
     }
 }
@@ -246,7 +249,7 @@ pub fn sys_sigprocmask(mask: u32) -> isize {
     }
 } 
 
-/// set signal action in table[signum], and store previous action in old_action.
+/// set signal action in `table[signum]`, and store previous action in `old_action`.
 pub fn sys_sigaction(
     signum: u32,
     action: *const SignalAction,

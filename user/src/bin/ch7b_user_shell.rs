@@ -17,8 +17,8 @@ use user_lib::console::getchar;
 use user_lib::{close, dup, exec, flush, fork, open, waitpid, OpenFlags, exit, shutdown};
 
 #[unsafe(no_mangle)]
-pub fn main() -> i32 {
-    println!("Rust user shell");
+pub fn main(_argc: usize, _argv: &[&str]) -> i32 {
+    println!("Rust user shell (lab7)");
     let mut line: String = String::new();
     print!(">> ");
     flush();
@@ -99,6 +99,7 @@ pub fn main() -> i32 {
                             close(output_fd);
                         }
                         // child process
+                        //println!("HERE!!!");
                         if exec(args_copy[0].as_str(), args_addr.as_slice()) == -1 {
                             println!("Error when executing!");
                             return -4;

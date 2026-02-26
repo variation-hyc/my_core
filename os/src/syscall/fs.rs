@@ -79,6 +79,7 @@ pub fn sys_close(fd: usize) -> isize {
 
 }
 
+/// create a pipe with a write end and a read end.
 pub fn sys_pipe(pipe_fd: *mut usize) -> isize {
     let token = current_user_token();
     let task = current_task().unwrap();

@@ -7,8 +7,9 @@ extern crate user_lib;
 use user_lib::{exec, fork, wait, yield_, shutdown};
 
 #[unsafe(no_mangle)]
-fn main() -> i32 {
+fn main(_argc: usize, _argv: &[&str]) -> i32 {
     if fork() == 0 {
+        println!("Now executing ch7b_user_shell!");
         exec("ch7b_user_shell\0", &[0 as *const u8]);
     } else {
         loop {

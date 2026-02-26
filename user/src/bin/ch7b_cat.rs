@@ -10,11 +10,12 @@ use user_lib::{
     OpenFlags,
     close,
     read,
+    write,
 };
-use alloc::string::String;
 
 #[unsafe(no_mangle)]
 pub fn main(argc: usize, argv: &[&str]) -> i32 {
+    println!("argc = {}", argc);
     assert!(argc == 2);
     let fd = open(argv[1], OpenFlags::RDONLY);
     if fd == -1 {
@@ -22,13 +23,11 @@ pub fn main(argc: usize, argv: &[&str]) -> i32 {
     }
     let fd = fd as usize;
     let mut buf = [0u8; 16];
-    let mut s = String::new();
     loop {
         let size = read(fd, &mut buf) as usize;
         if size == 0 { break; }
-        s.push_str(core::str::from_utf8(&buf[..size]).unwrap());
+        write(1, &buf[..size]);
     }
-    println!("{}", s);
     close(fd);
     0
 }
