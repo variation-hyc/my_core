@@ -423,6 +423,6 @@ pub fn mailread(buf: *mut u8, len: usize) -> isize {
     sys_mailread(buf, len)
 }
 
-pub fn mailwrite(pid: usize, buf: *mut u8, len: usize) -> isize {
+pub fn mailwrite(pid: usize, buf: *const u8, len: usize) -> isize {
     sys_mailwrite(pid, buf, len)
 }

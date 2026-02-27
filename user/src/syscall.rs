@@ -166,6 +166,6 @@ pub fn sys_mailread(buf: *mut u8, len: usize) -> isize {
     syscall(SYSCALL_MAILREAD, [buf as usize, len, 0])
 }
 
-pub fn sys_mailwrite(pid: usize, buf: *mut u8, len: usize) -> isize {
+pub fn sys_mailwrite(pid: usize, buf: *const u8, len: usize) -> isize {
     syscall(SYSCALL_MAILWRITE, [pid, buf as usize, len])
 }

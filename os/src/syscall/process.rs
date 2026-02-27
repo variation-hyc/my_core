@@ -319,9 +319,13 @@ pub fn sys_mailread(buf: *mut u8, len: usize) -> isize {
             return 0;
         }
     } else {
-        let read_len = len.min(MES_LEN);
-        let read_str = task_inner.mailbox.read();
-        let read_str = read_str.as_bytes();
+        if task_inner.mailbox.available_read() == 0{
+            error!("[sys_mailread]: no available read!");
+            return -2;
+        }
+        let read_str = task_inner.mailbox.read().unwrap();
+        let read_len = len.min(MES_LEN).min(read_str.1);
+        let read_str = read_str.0;
         let buffers = translated_byte_buffer(token, buf, len);
         if buffers.is_none() {
             error!("[sys_mailread]: Invalid buf!");
@@ -341,19 +345,24 @@ pub fn sys_mailread(buf: *mut u8, len: usize) -> isize {
     }
 }
 
-pub fn sys_mailwrite(pid: usize, buf: *mut u8, len: usize) -> isize {
+pub fn sys_mailwrite(pid: usize, buf: *const u8, len: usize) -> isize {
     let token = current_user_token();
     let task = current_task().unwrap();
     let task_inner = task.inner_exclusive_access();
-    /// no write, check if mailbox is full.
-    if len == 0{
-        if task_inner.mailbox.available_write() == 0{
-            return -1;
+    if let Some(reciever) = pid2task(pid) {
+        let reciever_inner = reciever.inner_exclusive_access();
+        /// no write, check if mailbox is full.
+        if len == 0{
+            if reciever_inner.mailbox.available_write() == 0{
+                return -1;
+            } else {
+                return 0;
+            }
         } else {
-            return 0;
-        }
-    } else {
-        if let Some(reciever) = pid2task(pid) {
+            if reciever_inner.mailbox.available_write() == 0 {
+                error!("[sys_mailwrite]: No write space!");
+                return -2;
+            }
             let buffers = translated_byte_buffer(token, buf, len);
             if buffers.is_none() {
                 error!("[sys_mailwrite]: Invalid buf!");
@@ -363,7 +372,6 @@ pub fn sys_mailwrite(pid: usize, buf: *mut u8, len: usize) -> isize {
                 buffers: buffers.unwrap()
             }.into_iter();
             let write_len = len.min(MES_LEN);
-            let reciever_inner = reciever.inner_exclusive_access();
             let mut write_slice = [0u8; MES_LEN];
             for i in 0..write_len {
                 if let Some(byte) = write_buf_iter.next() {
@@ -373,11 +381,15 @@ pub fn sys_mailwrite(pid: usize, buf: *mut u8, len: usize) -> isize {
                 }
             }
             let slice = &write_slice[0..write_len];
-            reciever_inner.mailbox.write(slice);
-            return write_len as isize;
-        } else {
-            error!("Invalid pid {}", pid);
-            return -2;
+            let written = reciever_inner.mailbox.write(slice);
+            if written == 0 {
+                error!("[sys_mailwrite]: No write space!");
+                return -2;
+            }
+            return written as isize;
         }
+    } else {
+        error!("Invalid pid {}", pid);
+        return -2;
     }
 }
