@@ -6,12 +6,12 @@ use crate::mm::{KERNEL_SPACE, MapPermission, VirtAddr};
 
 pub struct PidHandle(pub usize);
 
-struct PidAllocator {
+struct RecycleAllocator {
     current: usize,
     recycled: Vec<usize>,
 }
 
-impl PidAllocator {
+impl RecycleAllocator {
     pub fn new() -> Self {
         Self {
             current: 0,
@@ -37,8 +37,8 @@ impl PidAllocator {
 }
 
 lazy_static! {
-    static ref PID_ALLOCATOR: UPSafeCell<PidAllocator> = unsafe {
-        UPSafeCell::new(PidAllocator::new())
+    static ref PID_ALLOCATOR: UPSafeCell<RecycleAllocator> = unsafe {
+        UPSafeCell::new(RecycleAllocator::new())
     };
 }
 
@@ -79,8 +79,10 @@ impl KernelStack {
         }
     }
     
-    pub fn push_on_top<T>(&self, value: T) -> *mut T where
-        T: Sized, {
+    pub fn push_on_top<T>(&self, value: T) -> *mut T 
+    where
+        T: Sized, 
+    {
         let kernel_stack_top = self.get_top();
         let ptr_mut = (kernel_stack_top - core::mem::size_of::<T>()) as *mut T;
         unsafe { *ptr_mut = value; }

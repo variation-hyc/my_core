@@ -31,7 +31,8 @@ pub enum TaskStatus {
 
 pub struct TaskControlBlock {
     // immutable
-    pub pid: PidHandle,
+    pub process: Weak<ProcessControlBlock>, 
+    // kernel stack corresponding to its process.
     pub kernel_stack: KernelStack,
     // mutable
     inner: UPSafeCell<TaskControlBlockInner>,
