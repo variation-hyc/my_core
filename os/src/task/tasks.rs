@@ -11,6 +11,7 @@ use crate::mm::{KERNEL_SPACE, translated_refmut};
 use crate::mm::address::{PhysPageNum, VirtAddr};
 use crate::mm::memory_set::{MemorySet, MapPermission};
 use crate::sync::up::UPSafeCell;
+use crate::task::{TaskUserRes, kstack_alloc};
 use crate::task::mail::MailBox;
 use super::{pid_alloc, KernelStack, PidHandle, TaskContext, SchedEntity};
 use crate::trap::{trap_handler, TrapContext};
@@ -18,13 +19,21 @@ use crate::{config::*, println};
 use crate::fs::{File, Stdin, Stdout};
 use crate::task::signal::{MAX_SIG, SignalFlags};
 use crate::task::action::SignalActions;
+use crate::task::process::{ProcessControlBlock};
+use crate::task::manager::BIG_STRIDE;
 
 #[derive(Copy, Clone, PartialEq)]
 pub enum TaskStatus {
-    UnInit, // 未初始化
-    Ready, // 准备运行
-    Running, // 正在运行
-    Exited, // 已退出
+    // Uninitialized.
+    UnInit,
+    // Ready to run.
+    Ready,
+    // Running.
+    Running,
+    // Blocked.
+    Blocked,
+    Exited,
+    // Wait parent to recycle.
     Zombie,
 }
 
@@ -33,9 +42,25 @@ pub struct TaskControlBlock {
     // immutable
     pub process: Weak<ProcessControlBlock>, 
     // kernel stack corresponding to its process.
-    pub kernel_stack: KernelStack,
+    pub kstack: KernelStack,
     // mutable
     inner: UPSafeCell<TaskControlBlockInner>,
+}
+
+/// Mutable inner of a TCB.
+pub struct TaskControlBlockInner {
+    // resource with tid, user stack base and corresponding process in it.
+    pub res: Option<TaskUserRes>,
+    // trap context's physical page table.
+    pub trap_ctx_ppn: PhysPageNum,
+    // task context.
+    pub task_cx: TaskContext,
+    // task status.
+    pub task_status: TaskStatus,
+    // exit code.
+    pub exit_code: Option<i32>,
+    // scheduling entity.
+    pub sched_entity: SchedEntity,
 }
 
 impl TaskControlBlock {
@@ -43,281 +68,40 @@ impl TaskControlBlock {
         self.inner.exclusive_access()
     }
 
-    pub fn get_pid(&self) -> usize {
-        self.pid.0
-    }
-
-    pub fn new(elf_data: &[u8]) -> Self {
-        let (memory_set, user_sp, entry_point) = MemorySet::from_elf(elf_data);
-        let trap_cx_ppn = memory_set
-            .translate(VirtAddr(TRAP_CONTEXT_BASE)
-            .into())
-            .unwrap()
-            .ppn();
-        let pid_handle = pid_alloc();
-        let kernel_stack: KernelStack = KernelStack::new(&pid_handle);
-        let kernel_stack_top = kernel_stack.get_top();
-        let task_control_block = Self {
-            pid: pid_handle,
-            kernel_stack,
-            inner: unsafe { UPSafeCell::new(TaskControlBlockInner {
+    /// Create a new thread entity, by using user stack base, belonging process,
+    /// and `alloc_usr_res`.
+    pub fn new(
+        process: Arc<ProcessControlBlock>,
+        ustack_base: usize,
+        alloc_usr_res: bool,
+    ) -> Self {
+        let res = TaskUserRes::new(
+            Arc::clone(&process),
+            ustack_base,
+            alloc_usr_res);
+        let trap_ctx_ppn = res.trap_ctx_ppn();
+        let kstack = kstack_alloc();
+        Self {
+            process: Arc::downgrade(&process),
+            inner: unsafe {
+                UPSafeCell::new(TaskControlBlockInner {
+                    res: Some(res),
+                    trap_ctx_ppn,
+                    task_cx: TaskContext::goto_trap_return(kstack.get_top()),
                     task_status: TaskStatus::Ready,
-                    task_cx: TaskContext::goto_trap_return(kernel_stack_top),
-                    memory_set,
-                    trap_cx_ppn,
-                    base_size:user_sp,
+                    exit_code: Some(0),
                     sched_entity: SchedEntity::new(),
-                    parent: None,
-                    children: Vec::new(),
-                    exit_code: 0,
-                    user_time: 0,
-                    kernel_time: 0,
-                    fd_table: vec![
-                        // 0 -> Stdin,
-                        Some(Arc::new(Stdin)),
-                        // 1 -> Stdout,
-                        Some(Arc::new(Stdout)),
-                        // 2 -> Stderr, (TODO),
-                        Some(Arc::new(Stdout)),
-                    ],
-                    signal_mask: SignalFlags::empty(),
-                    signal_actions: SignalActions::default(),
-                    signals: SignalFlags::empty(),
-                    killed: false,
-                    frozen: false,
-                    handling_sig: -1,
-                    trap_ctx_backup: None,
-                    mailbox: MailBox::new(),
                 })
-            }
-        };
-        let trap_cx = task_control_block.inner_exclusive_access().get_trap_cx();
-        *trap_cx = TrapContext::app_init_context(
-            entry_point, 
-            user_sp, 
-            KERNEL_SPACE.exclusive_access().token(), 
-            kernel_stack_top, 
-            trap_handler as usize,
-        );
-        task_control_block
-    }
-
-    /// Load a new elf to replace the original application address space and start execution.
-    pub fn exec(&self, elf_data: &[u8], args: Vec<String>) {
-        // memory_set with elf program headers/trampoline/trap context/user stack
-        let (memory_set, mut user_sp, entry_point) = MemorySet::from_elf(elf_data);
-        let trap_cx_ppn = memory_set
-            .translate(VirtAddr::from(TRAP_CONTEXT_BASE).into())
-            .unwrap()
-            .ppn();
-        // push arguments on user stack
-        user_sp -= (args.len() + 1) * core::mem::size_of::<usize>();
-        let argv_base = user_sp;
-        let mut argv: Vec<_> = (0..=args.len())
-            .map(|arg| {
-                translated_refmut(
-                    memory_set.token(),
-                    (argv_base + arg * core::mem::size_of::<usize>()) as *mut usize,
-                )
-            })
-            .collect();
-        *argv[args.len()] = 0;
-        for i in 0..args.len() {
-            user_sp -= args[i].len() + 1;
-            *argv[i] = user_sp;
-            let mut p = user_sp;
-            for c in args[i].as_bytes() {
-                *translated_refmut(memory_set.token(), p as *mut u8) = *c;
-                p += 1;
-            }
-            *translated_refmut(memory_set.token(), p as *mut u8) = 0;
+            },
+            kstack,
         }
-        // make the user_sp aligned to 8B for k210 platform
-        user_sp -= user_sp % core::mem::size_of::<usize>();
-
-        // **** access current TCB exclusively
-        let mut inner = self.inner_exclusive_access();
-        // substitute memory_set
-        inner.memory_set = memory_set;
-        // update trap_cx ppn
-        inner.trap_cx_ppn = trap_cx_ppn;
-        // initialize trap_cx
-        let mut trap_cx = TrapContext::app_init_context(
-            entry_point,
-            user_sp,
-            KERNEL_SPACE.exclusive_access().token(),
-            self.kernel_stack.get_top(),
-            trap_handler as usize,
-        );
-        trap_cx.x[10] = args.len();
-        trap_cx.x[11] = argv_base;
-        *inner.get_trap_cx() = trap_cx;
-        // **** release current PCB
     }
-
-    /// parent process fork the child process.
-    pub fn fork(self: &Arc<TaskControlBlock>) -> Arc<TaskControlBlock> {
-        // ---- access parent PCB exclusively
-        let mut parent_inner = self.inner_exclusive_access();
-        // copy user space(include trap context)
-        let memory_set = MemorySet::from_existed_user(
-            &parent_inner.memory_set
-        );
-        let trap_cx_ppn = memory_set
-            .translate(VirtAddr::from(TRAP_CONTEXT_BASE).into())
-            .unwrap()
-            .ppn();
-        // alloc a pid and a kernel stack in kernel space
-        let pid_handle = pid_alloc();
-        let kernel_stack = KernelStack::new(&pid_handle);
-        let kernel_stack_top = kernel_stack.get_top();
-        let mut new_fd_table: Vec<Option<Arc<dyn File + Send + Sync>>> = Vec::new();
-        for fd in parent_inner.fd_table.iter() {
-            if let Some(file) = fd {
-                new_fd_table.push(Some((file.clone())));
-            } else {
-                new_fd_table.push(None);
-            }
-        }
-        let task_control_block = Arc::new(TaskControlBlock {
-            pid: pid_handle,
-            kernel_stack,
-            inner: unsafe { UPSafeCell::new(TaskControlBlockInner {
-                trap_cx_ppn,
-                base_size: parent_inner.base_size,
-                task_cx: TaskContext::goto_trap_return(kernel_stack_top),
-                task_status: TaskStatus::Ready,
-                memory_set,
-                sched_entity: SchedEntity::new(),
-                parent: Some(Arc::downgrade(self)),
-                children: Vec::new(),
-                exit_code: 0,
-                kernel_time: 0,
-                user_time: 0,
-                fd_table: new_fd_table,
-                signal_actions: parent_inner.signal_actions.clone(),
-                signal_mask: parent_inner.signal_mask.clone(),
-                signals: parent_inner.signals.clone(),
-                killed: false,
-                frozen: false,
-                handling_sig: -1,
-                trap_ctx_backup: None,
-                mailbox: MailBox::new(),
-            })},
-        });
-        // add child
-        parent_inner.children.push(task_control_block.clone());
-        // modify kernel_sp in trap_cx
-        // **** access children PCB exclusively
-        let trap_cx = task_control_block.inner_exclusive_access().get_trap_cx();
-        trap_cx.kernel_sp = kernel_stack_top;
-        // return
-        task_control_block
-        // ---- stop exclusively accessing parent/children PCB automatically
-    }
-    
-    /// create a new process by [elf_data], and start execution.
-    pub fn spawn(self: &Arc<TaskControlBlock>, elf_data: &[u8]) -> Arc<TaskControlBlock> {
-        // ---- access parent PCB exclusively
-        let mut parent_inner = self.inner_exclusive_access();
-        let (memory_set, user_sp, entry_point) = MemorySet::from_elf(elf_data);
-        let trap_cx_ppn = memory_set
-            .translate(VirtAddr::from(TRAP_CONTEXT_BASE).into())
-            .unwrap()
-            .ppn();
-        // alloc a pid and a kernel stack in kernel space
-        let pid_handle = pid_alloc();
-        let kernel_stack = KernelStack::new(&pid_handle);
-        let kernel_stack_top = kernel_stack.get_top();
-        let task_control_block = Arc::new(TaskControlBlock {
-            pid: pid_handle,
-            kernel_stack,
-            inner: unsafe { UPSafeCell::new(TaskControlBlockInner {
-                trap_cx_ppn,
-                base_size: parent_inner.base_size,
-                task_cx: TaskContext::goto_trap_return(kernel_stack_top),
-                task_status: TaskStatus::Ready,
-                memory_set,
-                sched_entity: SchedEntity::new(),
-                parent: Some(Arc::downgrade(self)),
-                children: Vec::new(),
-                exit_code: 0,
-                kernel_time: 0,
-                user_time: 0,
-                fd_table: vec![
-                    // 0 -> Stdin,
-                    Some(Arc::new(Stdin)),
-                    // 1 -> Stdout,
-                    Some(Arc::new(Stdout)),
-                    // 2 -> Stderr,
-                    Some(Arc::new(Stdout)),
-                ],
-                signal_actions: SignalActions::default(),
-                signal_mask: SignalFlags::empty(),
-                signals: SignalFlags::empty(),
-                killed: false,
-                frozen: false,
-                handling_sig: -1,
-                trap_ctx_backup: None,
-                mailbox: MailBox::new(),
-            })},
-        });
-        let mut inner = task_control_block.inner_exclusive_access();
-        let trap_cx = inner.get_trap_cx();
-        *trap_cx = TrapContext::app_init_context(
-            entry_point,
-            user_sp,
-            KERNEL_SPACE.exclusive_access().token(),
-            self.kernel_stack.get_top(),
-            trap_handler as usize,
-        );
-        drop(inner);
-        // add child
-        parent_inner.children.push(task_control_block.clone());
-        // modify kernel_sp in trap_cx
-        // **** access children PCB exclusively
-        let trap_cx = task_control_block.inner_exclusive_access().get_trap_cx();
-        trap_cx.kernel_sp = kernel_stack_top;
-        // return
-        task_control_block
-        // ---- stop exclusively accessing parent/children PCB automatically  
-    }
-
-}
-
-pub struct TaskControlBlockInner {
-    pub task_status: TaskStatus,
-    pub task_cx: TaskContext,
-    pub memory_set: MemorySet,// memory set of this task
-    pub trap_cx_ppn: PhysPageNum,// physical page number of trap context in user space
-    pub base_size: usize,// size of app data, from 0x0 to user stack bottom
-    pub sched_entity: SchedEntity, // struct for process scheduling.
-    pub parent: Option<Weak<TaskControlBlock>>, // parent process.
-    pub children: Vec<Arc<TaskControlBlock>>, // 
-    pub exit_code: i32,
-    pub kernel_time: usize,
-    pub user_time: usize,
-    //pub syscall_times: [u8; MAX_SYSCALL_NUM],
-    pub fd_table: Vec<Option<Arc<dyn File + Send + Sync>>>,
-    pub signal_mask: SignalFlags,
-    pub signal_actions: SignalActions,
-    pub signals: SignalFlags,
-    pub killed: bool,
-    pub frozen: bool,
-    // the signal which is being handling.
-    pub handling_sig: isize,
-    pub trap_ctx_backup: Option<TrapContext>,
-    pub mailbox: MailBox,
 }
 
 impl TaskControlBlockInner {
     /// get the trap context
     pub fn get_trap_cx(&self) -> &'static mut TrapContext {
-        self.trap_cx_ppn.get_mut()
-    }
-    /// get the user token
-    pub fn get_user_token(&self) -> usize {
-        self.memory_set.token()
+        self.trap_ctx_ppn.get_mut()
     }
 
     /// get task status
@@ -329,6 +113,10 @@ impl TaskControlBlockInner {
         self.task_status == TaskStatus::Zombie
     }
 
+    pub fn sched_action(&mut self) {
+        self.sched_entity.stride += BIG_STRIDE / self.sched_entity.priority;
+    }
+
     pub fn set_priority(&mut self, prio: isize) -> isize {
         if prio >= 2 {
             self.sched_entity.priority = prio as usize;
@@ -338,16 +126,6 @@ impl TaskControlBlockInner {
         }
     }
     
-    /// alloc a unused file descriptor.
-    pub fn alloc_fd(&mut self) -> usize {
-        if let Some(fd) = (0..self.fd_table.len()).find(|idx| {self.fd_table[*idx].is_none()}) {
-            fd
-        } else {
-            self.fd_table.push(None);
-            self.fd_table.len() - 1
-        }
-    }
-
 }
 
 /*

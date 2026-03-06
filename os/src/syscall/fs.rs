@@ -2,7 +2,7 @@ use core::arch::asm;
 use log::*;
 
 //use super::process::sys_exit;
-use crate::task::{current_task, current_user_token, suspend_current_and_run_next};
+use crate::task::{current_process, current_task, current_user_token, suspend_current_and_run_next};
 use crate::mm::{UserBuffer, copy_data_to_user, translated_byte_buffer, translated_refmut, translated_str};
 use crate::sbi::{console_getchar};
 //use crate::config::{USER_STACK_SIZE};
@@ -48,15 +48,14 @@ pub fn sys_linkat(old_name: *const u8, new_name: *const u8) -> isize {
 
 /// open a file named [path], returns the file descriptor.
 pub fn sys_open(path: *const u8, flags: u32) -> isize {
-    let task = current_task().unwrap();
+    let proc = current_process().unwrap();
     let token = current_user_token();
-    let path = translated_str(token, path);
-    if let Some(inode) = open_file(
-        path.as_str(),
+    let path_str = translated_str(token, path);
+    if let Some(inode) = open_file(path_str.as_str(),
     OpenFlags::from_bits(flags).unwrap()) {
-        let mut inner = task.inner_exclusive_access();
-        let fd = inner.alloc_fd();
-        inner.fd_table[fd] = Some(inode);
+        let mut proc_inner = proc.inner_exclusive_access();
+        let fd = proc_inner.alloc_fd();
+        proc_inner.fd_table[fd] = Some(inode);
         fd as isize
     } else {
         -1
@@ -66,8 +65,8 @@ pub fn sys_open(path: *const u8, flags: u32) -> isize {
 // close current process's file by fd.
 pub fn sys_close(fd: usize) -> isize {
     //trace!("kernel: pid{}, sys_close.", current_task().unwrap().pid.0);
-    let task = current_task().unwrap();
-    let mut inner = task.inner_exclusive_access();
+    let proc = current_process().unwrap();
+    let mut inner = proc.inner_exclusive_access();
     if fd >= inner.fd_table.len() {
         return -1;
     } else if inner.fd_table[fd].is_none() {
@@ -82,10 +81,11 @@ pub fn sys_close(fd: usize) -> isize {
 /// create a pipe with a write end and a read end.
 pub fn sys_pipe(pipe_fd: *mut usize) -> isize {
     let token = current_user_token();
-    let task = current_task().unwrap();
-    let mut inner = task.inner_exclusive_access();
+    let proc = current_process().unwrap();
+    let mut inner = proc.inner_exclusive_access();
     let (read_end, write_end) = make_pipe();
-    // Attention! Must write fd_table right after alloc fd.
+    // Attention! Must write `fd_table` right after allocate fd.
+    // Otherwise `read_fd` and `write_fd` will be the same.
     let read_fd = inner.alloc_fd();
     inner.fd_table[read_fd] = Some(read_end);
     let write_fd = inner.alloc_fd();
@@ -96,11 +96,11 @@ pub fn sys_pipe(pipe_fd: *mut usize) -> isize {
     0
 }
 
-/// alloc a new fd of file [fd].
+/// alloc a new fd for file `fd`.
 pub fn sys_dup(fd: usize) -> isize {
     let token = current_user_token();
-    let task = current_task().unwrap();
-    let mut inner = task.inner_exclusive_access();
+    let proc = current_process().unwrap();
+    let mut inner = proc.inner_exclusive_access();
     if fd >= inner.fd_table.len(){
         return -1;
     }
@@ -117,8 +117,8 @@ pub fn sys_dup(fd: usize) -> isize {
 pub fn sys_read(fd: usize, buf: *const u8, len: usize) -> isize {
     //trace!("kernel:pid[{}] sys_read", current_task().unwrap().pid.0);
     let token = current_user_token();
-    let task = current_task().unwrap();
-    let inner = task.inner_exclusive_access();
+    let proc = current_process().unwrap();
+    let inner = proc.inner_exclusive_access();
     //let inner = task.unwrap().inner_exclusive_access();
     if fd >= inner.fd_table.len() {
         return -1;
@@ -143,8 +143,8 @@ pub fn sys_read(fd: usize, buf: *const u8, len: usize) -> isize {
 /// write current process's file by [fd], into [buf]
 pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
     let token = current_user_token();
-    let task = current_task().unwrap();
-    let inner = task.inner_exclusive_access();
+    let proc = current_process().unwrap();
+    let inner = proc.inner_exclusive_access();
     if fd >= inner.fd_table.len() {
         return -1;
     }
@@ -165,8 +165,8 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
 }
 
 pub fn sys_fstat(fd: usize, st: *mut Stat) -> isize {
-    let task = current_task().unwrap();
-    let inner = task.inner_exclusive_access();
+    let proc = current_process().unwrap();
+    let inner = proc.inner_exclusive_access();
     if fd >= inner.fd_table.len() {
         error!("[sys_fstat]: invalid fd!");
         return -1;

@@ -3,11 +3,17 @@ use riscv::register::sstatus::{self, SPP, Sstatus};
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct TrapContext { // member's order matters ! Must be consistant with trap.S
-    pub x: [usize; 32], //x0 - x31
-    pub sstatus: Sstatus, //privilege level 
-    pub sepc: usize,// address of the last instruction before an exception.
-    pub kernel_satp: usize, // start of kernel page table.
-    pub kernel_sp: usize, // 
+    //x0 - x31
+    pub x: [usize; 32],
+    //privilege level
+    pub sstatus: Sstatus,
+    // address of the last instruction before an exception. 
+    pub sepc: usize,
+    // start of kernel page table.
+    pub kernel_satp: usize,
+    // kernel stack top.
+    pub kernel_sp: usize,
+    // entry of trap_handler.
     pub trap_handler: usize,
 }
 

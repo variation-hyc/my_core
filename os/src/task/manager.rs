@@ -1,27 +1,36 @@
+//! Implementation of [`TaskManager`]
+//!
+//! It is only used to manage processes and schedule process based on ready queue.
+//! Other CPU process monitoring functions are in Processor.
 use core::cmp::Ordering;
 use alloc::collections::btree_map::BTreeMap;
 use alloc::{collections::vec_deque::VecDeque, collections::BTreeSet, sync::Arc};
 use lazy_static::*;
 
 use crate::task::TaskControlBlock;
+use crate::task::process::{ProcessControlBlock};
 use crate::sync::up::UPSafeCell;
 
-const BIG_STRIDE: usize = 4096;
+pub const BIG_STRIDE: usize = 4096;
 
 pub struct SchedEntity {
     pub priority: usize,
-    stride: usize,
+    pub stride: usize,
 }
 
 struct SchedWrapper(Arc<TaskControlBlock>);
 
 pub struct TaskManager {
    ready_set: BTreeSet<SchedWrapper>, 
+   stop_task: Option<Arc<TaskControlBlock>>,
 }
 
 impl TaskManager {
     pub fn new() -> Self {
-        Self { ready_set: BTreeSet::new(), }
+        Self { 
+            ready_set: BTreeSet::new(), 
+            stop_task: None,
+        }
     }
 
     pub fn add(&mut self, task: Arc<TaskControlBlock>) {
@@ -31,13 +40,22 @@ impl TaskManager {
     pub fn fetch(&mut self) -> Option<Arc<TaskControlBlock>> {
         if let Some(wrapper) = self.ready_set.pop_first() {
             let mut inner = wrapper.0.inner_exclusive_access();
-            inner.sched_entity.stride += BIG_STRIDE / inner.sched_entity.priority;
+            inner.sched_action();
             drop(inner);
             Some(wrapper.0)
         } else {
             None
         }
     }
+
+    /// add task to `stop_task`.
+    pub fn add_stop(&mut self, task: Arc<TaskControlBlock>) {
+        // in single core situation, we could simple replace the old one.
+        // Because that the old one is completely stopped, not using the 
+        // kernel stack anymore.
+        self.stop_task = Some(task);
+    }
+
 }
 
 impl SchedEntity {
@@ -48,7 +66,6 @@ impl SchedEntity {
         }
     }
 }
-
 
 impl Ord for SchedWrapper {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -91,28 +108,40 @@ lazy_static! {
         UPSafeCell::new(TaskManager::new())
     };
 
-    pub static ref PID2TCB: UPSafeCell<BTreeMap<usize, Arc<TaskControlBlock>>> = 
+    pub static ref PID2PCB: UPSafeCell<BTreeMap<usize, Arc<ProcessControlBlock>>> = 
         unsafe {UPSafeCell::new(BTreeMap::new())};
 }
 
 /// push a task to ready queue.
 pub fn add_task(task: Arc<TaskControlBlock>) {
-    PID2TCB.exclusive_access().insert(task.get_pid(), Arc::clone(&task));
     TASK_MANAGER.exclusive_access().add(task);
+}
+
+/// add task to stopping task status.
+pub fn add_stopping_task(task: Arc<TaskControlBlock>) {
+    TASK_MANAGER.exclusive_access().add_stop(task);
+}
+
+pub fn remove_task(task: Arc<TaskControlBlock>) {
+    // TODO
 }
 
 pub fn fetch_task() -> Option<Arc<TaskControlBlock>> {
     TASK_MANAGER.exclusive_access().fetch()
 }
 
-pub fn pid2task(pid: usize) -> Option<Arc<TaskControlBlock>> {
-    let map = PID2TCB.exclusive_access();
+pub fn pid2proc(pid: usize) -> Option<Arc<ProcessControlBlock>> {
+    let map = PID2PCB.exclusive_access();
     map.get(&pid).map(Arc::clone)
 }
 
+pub fn insert_into_pid2process(pid: usize, process: Arc<ProcessControlBlock>) {
+    PID2PCB.exclusive_access().insert(pid, process);
+}
+
 /// called by exit_current_and_run_next
-pub fn remove_from_pid2task(pid: usize) {
-    let mut map = PID2TCB.exclusive_access();
+pub fn remove_from_pid2proc(pid: usize) {
+    let mut map = PID2PCB.exclusive_access();
     if map.remove(&pid).is_none() {
         panic!("can not find pid {} in pid2task", pid);
     }

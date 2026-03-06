@@ -12,6 +12,7 @@ use crate::sync::up::UPSafeCell;
 use crate::{config, println};
 use crate::timer::{get_time_us};
 use crate::trap::context::TrapContext;
+use crate::board::QEMUExit;
 
 pub mod context;
 pub mod switch;
@@ -32,6 +33,7 @@ pub use processor::*;
 pub use switch::*;
 pub use action::{SignalAction, SignalActions};
 pub use signal::{SignalFlags, MAX_SIG};
+pub use process::ProcessControlBlock;
 
 /*
 impl TaskManager {
@@ -72,18 +74,21 @@ impl TaskManager {
 }
  */
 
+ // ******************** INITPROC ********************* //
+ /// create a initproc.
 lazy_static! {
-    pub static ref INITPROC: Arc<TaskControlBlock> = Arc::new({
+    pub static ref INITPROC: Arc<ProcessControlBlock> = {
         let inode = open_file("ch7b_initproc", OpenFlags::RDONLY).unwrap();
         let v = inode.read_all();
-        TaskControlBlock::new(v.as_slice())
-    }
-    );
+        ProcessControlBlock::new(v.as_slice())
+    };
 }
 
 pub fn add_initproc() {
-    add_task(INITPROC.clone());
+    let _initproc = INITPROC.clone();
 }
+
+// ********************* Task Switch *********************** //
 
 pub fn suspend_current_and_run_next() {
     let task = take_current_task().unwrap();
@@ -95,146 +100,96 @@ pub fn suspend_current_and_run_next() {
     schedule(task_cx_ptr);
 }
 
-/// pid of usertests app in make run TEST=1
-pub const IDLE_PID: usize = 0;
 
+
+/// Exit current task and run next task in ready queue.
 pub fn exit_current_and_run_next(exit_code: i32) {
-    //println!("HERE!!!!!");
     let task = take_current_task().unwrap();
-    let pid = task.get_pid();
-    if pid == IDLE_PID {
-        println!(
-            "[kernel] Idle process exit with exit_code {} ...",
-            exit_code
-        );
-        panic!("All applications completed!");
-    }
-    remove_from_pid2task(pid);
     let mut task_inner = task.inner_exclusive_access();
-    task_inner.task_status = TaskStatus::Zombie;
-    task_inner.exit_code = exit_code;
-    // move children to initproc.
-    {
-        let mut initproc_inner = INITPROC.inner_exclusive_access();
-        for child in task_inner.children.iter(){
-            child.inner_exclusive_access().parent = Some(Arc::downgrade(&INITPROC));
-            initproc_inner.children.push(child.clone());
-        }
-        // drop initproc_inner automatically.
-    }
-    task_inner.children.clear();
-    // dealloc physical frames manually.
-    task_inner.memory_set.recycle_data_pages();
-    let task_cx_ptr = &mut task_inner.task_cx as *mut TaskContext;
+    let task_res = task_inner.res.as_ref().unwrap();
+    let process = task.process.upgrade().unwrap();
+    let tid = task_res.tid;
+    // record exit code.
+    task_inner.exit_code = Some(exit_code);
+    task_inner.res = None;
     drop(task_inner);
-    drop(task);
+    // Move the task to stop-wait status, to avoid kernel stack from being freed
+    if tid == 0 {
+        add_stopping_task(task);
+    } else {
+        drop(task);
+    }
+    // main thread exit, then the whole process exit.
+    if tid == 0{
+        let pid = process.get_pid();
+        if pid == IDLE_PID {
+            println!(
+                "[kernel] Idle process exit with exit_code {} ...",
+                exit_code
+            );
+            if exit_code != 0 {
+                //crate::sbi::shutdown(255); //255 == -1 for err hint
+                crate::board::QEMU_EXIT_HANDLE.exit_failure();
+            } else {
+                //crate::sbi::shutdown(0); //0 for success hint
+                crate::board::QEMU_EXIT_HANDLE.exit_success();
+            }
+        }
+        remove_from_pid2proc(pid);
+        let mut process_inner = process.inner_exclusive_access();
+        process_inner.is_zombie = true;
+        process_inner.exit_code = exit_code;
+        // move all children process under init process
+        {
+            let init_proc = Arc::clone(&INITPROC);
+            for child in process_inner.children.iter() {
+                child.inner_exclusive_access().parent = Some(Arc::downgrade(&init_proc));
+                init_proc.inner_exclusive_access().children.push(Arc::clone(child));
+            }
+        }
+        process_inner.children.clear();
+
+        // dealloc user resource of all threads.
+        for task in process_inner.tasks.iter()
+            .filter(|task| task.is_some()) {
+                let task = task.as_ref().unwrap();
+                trace!("kernel: exit_current_and_run_next .. remove_inactive_task");
+                remove_inactive_task(Arc::clone(task));
+                let mut task_inner = task.inner_exclusive_access();
+                task_inner.res.take();
+        }
+        // TODO
+        process_inner.memory_set.recycle_data_pages();
+        process_inner.fd_table.clear();
+        process_inner.tasks.clear();
+    }
+    drop(process);
     let mut _unused = TaskContext::zero_init();
-    schedule(&mut _unused as *mut _);
+    schedule(&mut _unused as *mut TaskContext);
+}
+
+/// the inactive(blocked) tasks are removed when the PCB is deallocated.(called by exit_current_and_run_next)
+pub fn remove_inactive_task(task: Arc<TaskControlBlock>) {
+    /*
+    remove_task(Arc::clone(&task));
+    trace!("kernel: remove_inactive_task .. remove_timer");
+    remove_timer(Arc::clone(&task));
+     */
+}
+
+
+// ********************** Signal ************************ //
+
+/// Check if the current task has any signal to handle
+pub fn check_signals_of_current() -> Option<(i32, &'static str)> {
+    let process = current_process().unwrap();
+    let process_inner = process.inner_exclusive_access();
+    process_inner.signals.check_error()
 }
 
 pub fn current_add_signal(signal: SignalFlags) {
-    let task = current_task().unwrap();
-    let mut inner = task.inner_exclusive_access();
-    inner.signals.insert(signal);
+    let proc = current_process().unwrap();
+    let mut proc_inner = proc.inner_exclusive_access();
+    proc_inner.signals.insert(signal);
 }
 
-/// Handle signals, called by trap_handler.
-pub fn handle_signals() {
-    loop {
-        check_pending_signals();
-        let (frozen, killed) = {
-            let task = current_task().unwrap();
-            let inner = task.inner_exclusive_access();
-            (inner.frozen, inner.killed)
-        };
-        if !frozen || killed {
-            break;
-        }
-        suspend_current_and_run_next();
-    }
-}
-
-/// check and execute pending signals. 
-fn check_pending_signals() {
-    for sig in 0..MAX_SIG + 1 {
-        let signal = SignalFlags::from_bits(1 << sig).unwrap();
-        let task = current_task().unwrap();
-        let inner = task.inner_exclusive_access();
-        // check validity.
-        if inner.signals.contains(signal) && (!inner.signal_mask.contains(signal)) {
-            let mut masked = true;
-            let hanlding_sig = inner.handling_sig;
-            // check if it is masked by current handing signal.
-            if hanlding_sig == -1 {
-                masked = false;
-            } else {
-                if !inner.signal_actions.table[hanlding_sig as usize]
-                    .mask
-                    .contains(signal) 
-                {
-                    masked = false;
-                }
-            }
-            if !masked {
-                drop(inner);
-                drop(task);
-                if signal == SignalFlags::SIGKILL 
-                    || signal == SignalFlags::SIGSTOP
-                    || signal == SignalFlags::SIGCONT
-                    || signal == SignalFlags::SIGDEF 
-                {
-                    // this signal is a kernel signal.
-                    call_kernel_signal_handler(signal);
-                } else {
-                    call_user_signal_handler(sig, signal);
-                }
-            }
-        }
-    }
-}
-
-pub fn check_signals_error_of_current() -> Option<(i32, &'static str)> {
-    let task = current_task().unwrap();
-    let inner = task.inner_exclusive_access();
-    inner.signals.check_error()
-}
-
-pub fn call_kernel_signal_handler(signal: SignalFlags) {
-    let task = current_task().unwrap();
-    let mut inner = task.inner_exclusive_access();
-    match signal {
-        SignalFlags::SIGSTOP => {
-            inner.frozen = true;
-            inner.signals.remove(SignalFlags::SIGSTOP);
-        }
-        SignalFlags::SIGCONT => {
-            inner.signals.remove(SignalFlags::SIGCONT);
-            inner.frozen = false;
-        }
-        _ => {
-            inner.killed = true;
-        }
-    }
-}
-
-pub fn call_user_signal_handler(sig: usize, signal: SignalFlags) {
-    let task = current_task().unwrap();
-    let mut inner = task.inner_exclusive_access();
-    let handler = inner.signal_actions.table[sig].handler;
-    if handler != 0 {
-        inner.handling_sig = sig as isize;
-        inner.signals.remove(signal);
-
-        // backup trap context.
-        let mut trap_ctx = inner.get_trap_cx();
-        inner.trap_ctx_backup = Some(*trap_ctx);
-
-        trap_ctx.sepc = handler;
-
-        // put args (a0), which is the signal recieved by routine.
-        trap_ctx.x[10] = sig;
-    } else {
-        // default action
-        println!("[K] task/call_user_signal_handler: default action: ignore it or kill process");
-    }
-}

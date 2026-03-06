@@ -10,7 +10,7 @@ use crate::mm::*;
 use crate::timer::set_next_trigger;
 use crate::{println};
 use crate::syscall::syscall;
-use crate::config::{TRAMPOLINE, TRAP_CONTEXT_BASE};
+use crate::config::TRAMPOLINE;
 
 global_asm!(include_str!("trap.S"));
 
@@ -45,7 +45,7 @@ pub fn trap_from_kernel() -> ! {
 #[unsafe(no_mangle)]
 pub fn trap_return() -> ! {
     set_user_trap_entry();
-    let trap_cx_ptr = TRAP_CONTEXT_BASE;
+    let trap_cx_ptr = current_trap_cx_user_va();
     let user_satp = current_user_token();
     unsafe extern "C" {
         fn __alltraps();
@@ -131,16 +131,15 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
             panic!("Unsupported trap {:?}, stval = {:#x}!", scause.cause(), stval);
         }
     }   
-    handle_signals();
+    //handle_signals();
     // check error signals (if error then exit)
-    if let Some((errno, msg)) = check_signals_error_of_current() {
+    if let Some((errno, msg)) = check_signals_of_current() {
         println!("[kernel] {}", msg);
         exit_current_and_run_next(errno);
     }
     //kernel_time_end();     
     trap_return();
 }
-
 
 
 

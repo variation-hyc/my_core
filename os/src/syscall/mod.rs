@@ -1,8 +1,10 @@
 mod fs;
 mod process;
+mod thread;
 
 pub use fs::*;
 pub use process::*;
+pub use thread::*;
 use crate::{ fs::Stat, task::tasks::TaskInfo, task::action::SignalAction};
 
 const SYSCALL_DUP: usize = 24;
@@ -34,6 +36,9 @@ const SYSCALL_MAILREAD: usize = 401;
 const SYSCALL_MAILWRITE: usize = 402;
 pub const SYSCALL_TASK_INFO: usize = 410;
 const SYSCALL_LIST_ROOT: usize = 411;
+const SYSCALL_THREAD_CREATE: usize = 460;
+const SYSCALL_WAITTID: usize = 462;
+
 
 pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
     match syscall_id {
@@ -68,6 +73,7 @@ pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
         SYSCALL_LIST_ROOT => sys_ls_rt(),
         SYSCALL_MAILREAD => sys_mailread(args[0] as *mut u8, args[1]),
         SYSCALL_MAILWRITE => sys_mailwrite(args[0], args[1] as *mut u8, args[2]),
+        SYSCALL_THREAD_CREATE => sys_thread_create(args[0], args[1]),
         _ => panic!("Unsupported syscall_id: {}", syscall_id),
     }
 }

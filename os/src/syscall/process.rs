@@ -66,7 +66,7 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
 
 pub fn sys_getpid() -> isize {
     //trace!("kernel: sys_getpid pid:{}", current_task().unwrap().pid.0);
-    current_task().unwrap().pid.0 as isize
+    current_process().unwrap().get_pid() as isize
 }
 
 pub fn sys_munmap(start: usize, len: usize) -> isize {
@@ -89,19 +89,20 @@ pub fn sys_munmap(start: usize, len: usize) -> isize {
 
 pub fn sys_fork() -> isize {
     //trace!("kernel:pid[{}] sys_fork", current_task().unwrap().pid.0);
-    let current_task = current_task().unwrap();
-    let new_task = current_task.fork();
-    let new_pid = new_task.pid.0;
-    let trap_cx = new_task.inner_exclusive_access().get_trap_cx();
+    let current_proc = current_process().unwrap();
+    let new_proc = current_proc.fork();
+    let new_pid = new_proc.get_pid();
+    let new_proc_inner = new_proc.inner_exclusive_access();
+    let task = new_proc_inner.tasks[0].as_ref().unwrap();
+    let trap_cx = task.inner_exclusive_access().get_trap_cx();
     // for child process, set return value to 0.
     trap_cx.x[10] = 0;
-    add_task(new_task);
     new_pid as isize
 }
 
 /// Load app data from ’path‘ and execute.
 pub fn sys_exec(path: *const u8, mut args: *const usize) -> isize {
-    trace!("kernel:pid[{}] sys_exec", current_task().unwrap().pid.0);
+    trace!("kernel:pid[{}] sys_exec", current_process().unwrap().get_pid());
     let token = current_user_token();
     let path = translated_str(token, path);
     let mut args_vec: Vec<String> = Vec::new();
@@ -117,9 +118,9 @@ pub fn sys_exec(path: *const u8, mut args: *const usize) -> isize {
     }
     if let Some(app_inode) = open_file(path.as_str(), OpenFlags::RDONLY) {
         let elf_data = app_inode.read_all();
-        let task = current_task().unwrap();
+        let proc = current_process().unwrap();
         let argc = args_vec.len();
-        task.exec(elf_data.as_slice(), args_vec);
+        proc.exec(elf_data.as_slice(), args_vec);
         argc as isize
     } else {
         error!("No file named {}!", path.as_str());
@@ -167,11 +168,11 @@ pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
 /// Else return pid of recycled child process.
 pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
     //trace!("kernel::pid[{}] sys_waitpid [{}]", current_task().unwrap().pid.0, pid);
-    let task = current_task().unwrap();
+    let proc = current_process().unwrap();
     // find a child process
 
     // ---- access current PCB exclusively
-    let mut inner = task.inner_exclusive_access();
+    let mut inner = proc.inner_exclusive_access();
     if !inner
         .children
         .iter()
@@ -201,7 +202,9 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
     // ---- release current PCB automatically
 }
 
+
 pub fn sys_spawn(path: *const u8) -> isize {
+    /*
     //trace!("kernel:pid[{}] sys_spawn", current_task().unwrap().pid.0);
     let token = current_user_token();
     let path = translated_str(token, path);
@@ -215,7 +218,10 @@ pub fn sys_spawn(path: *const u8) -> isize {
     } else {
         -1
     }
+     */
+    0
 }
+ 
 
 pub fn sys_task_info(info: *mut TaskInfo) -> isize {
     //get_task_info(info)
@@ -234,8 +240,10 @@ fn check_sigaction_error(signal: SignalFlags, action: usize, old_action: usize) 
     }
 }
 
+
 /// set global signal mask.
 pub fn sys_sigprocmask(mask: u32) -> isize {
+    /*
     if let Some(task) = current_task() {
         let mut inner = task.inner_exclusive_access();
         let old_mask = inner.signal_mask;
@@ -248,6 +256,8 @@ pub fn sys_sigprocmask(mask: u32) -> isize {
     } else {
         -1
     }
+     */
+    0
 } 
 
 /// set signal action in `table[signum]`, and store previous action in `old_action`.
@@ -255,6 +265,7 @@ pub fn sys_sigaction(
     signum: u32,
     action: *const SignalAction,
     old_action: *mut SignalAction) -> isize {
+    /* 
         let token = current_user_token();
         let task = current_task().unwrap();
         let mut inner = task.inner_exclusive_access();
@@ -273,11 +284,30 @@ pub fn sys_sigaction(
         } else {
             return -1;
         }
+     */
+    0
 }
+
+
+pub fn sys_sigreturn() -> isize {
+    /*
+    trace!("kernel:pid[{}] sys_sigreturn", current_task().unwrap().pid.0);
+    if let Some(task) = current_task() {
+        let mut inner = task.inner_exclusive_access();
+        let mut trap_ctx = inner.get_trap_cx();
+        *trap_ctx = inner.trap_ctx_backup.unwrap();
+        trap_ctx.x[10] as isize
+    } else {
+        -1
+    }
+     */
+    0
+}
+ 
 
 /// send signal to process [pid].
 pub fn sys_kill(pid: usize, signum: u32) -> isize {
-    if let Some(task) = pid2task(pid) {
+    if let Some(task) = pid2proc(pid) {
         if let Some(flag) = SignalFlags::from_bits(1 << signum) {
             let mut inner = task.inner_exclusive_access();
             if inner.signals.contains(flag) {
@@ -292,38 +322,25 @@ pub fn sys_kill(pid: usize, signum: u32) -> isize {
         -1
     }
 }
-
-pub fn sys_sigreturn() -> isize {
-    trace!("kernel:pid[{}] sys_sigreturn", current_task().unwrap().pid.0);
-    if let Some(task) = current_task() {
-        let mut inner = task.inner_exclusive_access();
-        let mut trap_ctx = inner.get_trap_cx();
-        *trap_ctx = inner.trap_ctx_backup.unwrap();
-        trap_ctx.x[10] as isize
-    } else {
-        -1
-    }
-}
-
 /// read a message from mail box into `buf`. When `len` is 0, 
 /// if mailbox is empty, return -1, otherwise return 0.
 /// When 'len' is not 0, read `len.min(MES_len)`. 
 pub fn sys_mailread(buf: *mut u8, len: usize) -> isize {
     let token = current_user_token();
-    let task = current_task().unwrap();
-    let task_inner = task.inner_exclusive_access();
+    let proc = current_process().unwrap();
+    let proc_inner = proc.inner_exclusive_access();
     if len == 0{
-        if task_inner.mailbox.available_read() == 0 {
+        if proc_inner.mailbox.available_read() == 0 {
             return -1;
         } else {
             return 0;
         }
     } else {
-        if task_inner.mailbox.available_read() == 0{
+        if proc_inner.mailbox.available_read() == 0{
             error!("[sys_mailread]: no available read!");
             return -2;
         }
-        let read_str = task_inner.mailbox.read().unwrap();
+        let read_str = proc_inner.mailbox.read().unwrap();
         let read_len = len.min(MES_LEN).min(read_str.1);
         let read_str = read_str.0;
         let buffers = translated_byte_buffer(token, buf, len);
@@ -349,7 +366,7 @@ pub fn sys_mailwrite(pid: usize, buf: *const u8, len: usize) -> isize {
     let token = current_user_token();
     let task = current_task().unwrap();
     let task_inner = task.inner_exclusive_access();
-    if let Some(reciever) = pid2task(pid) {
+    if let Some(reciever) = pid2proc(pid) {
         let reciever_inner = reciever.inner_exclusive_access();
         /// no write, check if mailbox is full.
         if len == 0{

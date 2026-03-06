@@ -376,22 +376,12 @@ impl MemorySet {
         // set heap_bottom and brk
         memory_set.heap_bottom = max_end_vpn.into();
         memory_set.brk = max_end_vpn.into();
-        // map user stack with U flags
-        memory_set.push(MapArea::new(
-            USER_STACK_BOTTOM.into(),
-            USER_STACK_TOP.into(),
-            MapType::Framed,
-            MapPermission::R | MapPermission::W | MapPermission::U,
-        ), None);
-        // map TrapContext
-        memory_set.push(MapArea::new(
-            TRAP_CONTEXT_BASE.into(),
-            TRAMPOLINE.into(),
-            MapType::Framed,
-            MapPermission::R | MapPermission::W,
-        ), None);
-        // memory_set.display_vma_layout();
-        (memory_set, USER_STACK_TOP, elf.header.pt2.entry_point() as usize)
+        // user stack / trap context will be allocated by TaskUserRes per-thread.
+        // keep one guard page from ELF max_end_vpn.
+        let max_end_va: VirtAddr = max_end_vpn.into();
+        let mut user_stack_base: usize = max_end_va.into();
+        user_stack_base += PAGE_SIZE;
+        (memory_set, user_stack_base, elf.header.pt2.entry_point() as usize)
     }
 
     /// enable paging
