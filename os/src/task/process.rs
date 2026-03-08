@@ -9,6 +9,7 @@ use log::*;
 
 use crate::mm::{KERNEL_SPACE, translated_refmut};
 use crate::mm::memory_set::{MemorySet, MapPermission};
+use crate::sync::{Condvar, Mutex, Semaphore};
 use crate::sync::up::UPSafeCell;
 use crate::task::{TaskControlBlock, TaskControlBlockInner, TaskStatus, add_task, insert_into_pid2process, kernel_stack_position, kstack_alloc};
 use crate::task::mail::MailBox;
@@ -47,7 +48,12 @@ pub struct ProcessControlBlockInner {
     pub tasks: Vec<Option<Arc<TaskControlBlock>>>,
     // task resource allocator.
     pub task_res_allocator: RecycleAllocator,
-
+    // mutex list.
+    pub mutex_list: Vec<Option<Arc<dyn Mutex>>>,
+    // semaphore list.
+    pub semaphore_list: Vec<Option<Arc<Semaphore>>>,
+    // conditional variable list.
+    pub condvar_list: Vec<Option<Arc<Condvar>>>,
 }
 
 impl ProcessControlBlock {
@@ -86,6 +92,9 @@ impl ProcessControlBlock {
                     mailbox: MailBox::new(),
                     tasks: Vec::new(),
                     task_res_allocator: RecycleAllocator::new(),
+                    mutex_list: Vec::new(),
+                    semaphore_list: Vec::new(),
+                    condvar_list: Vec::new(),
                 })
             }
         });
@@ -149,6 +158,9 @@ impl ProcessControlBlock {
                     tasks: Vec::new(),
                     mailbox: MailBox::new(),
                     task_res_allocator: RecycleAllocator::new(),
+                    mutex_list: Vec::new(),
+                    semaphore_list: Vec::new(),
+                    condvar_list: Vec::new(),
                 })
             }
         });

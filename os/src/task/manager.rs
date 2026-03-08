@@ -9,6 +9,7 @@ use lazy_static::*;
 
 use crate::task::TaskControlBlock;
 use crate::task::process::{ProcessControlBlock};
+use crate::task::TaskStatus;
 use crate::sync::up::UPSafeCell;
 
 pub const BIG_STRIDE: usize = 4096;
@@ -112,6 +113,9 @@ lazy_static! {
         unsafe {UPSafeCell::new(BTreeMap::new())};
 }
 
+
+//  ******************************** Task Management ******************************** //
+
 /// push a task to ready queue.
 pub fn add_task(task: Arc<TaskControlBlock>) {
     TASK_MANAGER.exclusive_access().add(task);
@@ -126,9 +130,19 @@ pub fn remove_task(task: Arc<TaskControlBlock>) {
     // TODO
 }
 
+/// fetch a task from ready queue.
 pub fn fetch_task() -> Option<Arc<TaskControlBlock>> {
     TASK_MANAGER.exclusive_access().fetch()
 }
+
+pub fn wakeup_task(task: Arc<TaskControlBlock>) {
+    let mut task_inner = task.inner_exclusive_access();
+    task_inner.task_status = TaskStatus::Ready;
+    drop(task_inner);
+    add_task(task);
+}
+
+// ******************** map between `pid` and `process` ************************* //
 
 pub fn pid2proc(pid: usize) -> Option<Arc<ProcessControlBlock>> {
     let map = PID2PCB.exclusive_access();

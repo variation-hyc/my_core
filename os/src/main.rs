@@ -21,6 +21,7 @@ mod console;
 pub mod lang_items;
 pub mod sbi;
 pub mod logging;
+pub mod arch;
 pub mod task;
 pub mod config;
 pub mod sync;

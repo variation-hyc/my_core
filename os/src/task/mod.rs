@@ -10,7 +10,7 @@ use crate::fs::{File, OpenFlags, open_file};
 use crate::mm::*;
 use crate::sync::up::UPSafeCell;
 use crate::{config, println};
-use crate::timer::{get_time_us};
+use crate::timer::{get_time_us, remove_timer};
 use crate::trap::context::TrapContext;
 use crate::board::QEMUExit;
 
@@ -35,50 +35,11 @@ pub use action::{SignalAction, SignalActions};
 pub use signal::{SignalFlags, MAX_SIG};
 pub use process::ProcessControlBlock;
 
-/*
-impl TaskManager {
-    // ========== time modules ==========
-
-    fn refresh_global_timer(&self) -> usize {
-        let mut inner = self.inner.exclusive_access();
-        let increment = get_time_us() - inner.timer_snapshot;
-        inner.timer_snapshot = get_time_us();
-        increment
-    }
-
-    fn update_time_record(&self, id:usize, mode:&str, time_passed: usize) {// update kernel time or user time of task $id.
-        //debug!("Now updating kernel & user time!");
-        let mut inner = self.inner.exclusive_access();
-        //inner.tasks[id].running_time += time_passed;
-        match mode {
-            "S" => {
-                inner.tasks[id].kernel_time += time_passed;
-            },
-            "U" => {
-                inner.tasks[id].user_time += time_passed;
-            },
-            _ => {panic!("Not a valid mode!");},
-        }
-    }
-
-    fn kernel_time_start(&self){// count user time
-        //let mut inner = self.inner.exclusive_access();
-        let current = self.get_current_task();
-        self.update_time_record(current, "U", self.refresh_global_timer());
-    }
-
-    fn kernel_time_end(&self){// count kernel time
-        let current = self.get_current_task();
-        self.update_time_record(current, "S", self.refresh_global_timer());
-    }
-}
- */
-
- // ******************** INITPROC ********************* //
- /// create a initproc.
+// ******************** INITPROC ********************* //
+/// create a initproc.
 lazy_static! {
     pub static ref INITPROC: Arc<ProcessControlBlock> = {
-        let inode = open_file("ch7b_initproc", OpenFlags::RDONLY).unwrap();
+        let inode = open_file("ch8b_initproc", OpenFlags::RDONLY).unwrap();
         let v = inode.read_all();
         ProcessControlBlock::new(v.as_slice())
     };
@@ -100,7 +61,15 @@ pub fn suspend_current_and_run_next() {
     schedule(task_cx_ptr);
 }
 
-
+/// set current task to `TaskStatus::Blocked`, and run next task.
+pub fn block_current_and_run_next() {
+    let task = take_current_task().unwrap();
+    let mut task_inner = task.inner_exclusive_access();
+    let task_ctx_ptr = &mut task_inner.task_cx as *mut TaskContext;
+    task_inner.task_status = TaskStatus::Blocked;
+    drop(task_inner);
+    schedule(task_ctx_ptr);
+}
 
 /// Exit current task and run next task in ready queue.
 pub fn exit_current_and_run_next(exit_code: i32) {
@@ -110,6 +79,7 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     let process = task.process.upgrade().unwrap();
     let tid = task_res.tid;
     // record exit code.
+    task_inner.task_status = TaskStatus::Zombie;
     task_inner.exit_code = Some(exit_code);
     task_inner.res = None;
     drop(task_inner);
@@ -139,26 +109,35 @@ pub fn exit_current_and_run_next(exit_code: i32) {
         let mut process_inner = process.inner_exclusive_access();
         process_inner.is_zombie = true;
         process_inner.exit_code = exit_code;
-        // move all children process under init process
-        {
-            let init_proc = Arc::clone(&INITPROC);
-            for child in process_inner.children.iter() {
-                child.inner_exclusive_access().parent = Some(Arc::downgrade(&init_proc));
-                init_proc.inner_exclusive_access().children.push(Arc::clone(child));
-            }
-        }
-        process_inner.children.clear();
+        // Detach children first, and reparent after releasing current process lock.
+        let orphans = core::mem::take(&mut process_inner.children);
 
         // dealloc user resource of all threads.
+        let mut res2drop: Vec<TaskUserRes> = Vec::new();
         for task in process_inner.tasks.iter()
             .filter(|task| task.is_some()) {
                 let task = task.as_ref().unwrap();
                 trace!("kernel: exit_current_and_run_next .. remove_inactive_task");
                 remove_inactive_task(Arc::clone(task));
                 let mut task_inner = task.inner_exclusive_access();
-                task_inner.res.take();
+                if let Some(res) = task_inner.res.take() {
+                    res2drop.push(res);
+                }
         }
-        // TODO
+        drop(process_inner);
+        res2drop.clear();
+        // Reparent children without holding current process lock.
+        if Arc::ptr_eq(&process, &INITPROC) {
+            panic!("[kernel] initproc should not exit");
+        } else {
+            let init_proc = Arc::clone(&INITPROC);
+            let mut init_inner = init_proc.inner_exclusive_access();
+            for child in orphans {
+                child.inner_exclusive_access().parent = Some(Arc::downgrade(&init_proc));
+                init_inner.children.push(child);
+            }
+        }
+        let mut process_inner = process.inner_exclusive_access();
         process_inner.memory_set.recycle_data_pages();
         process_inner.fd_table.clear();
         process_inner.tasks.clear();
@@ -170,11 +149,9 @@ pub fn exit_current_and_run_next(exit_code: i32) {
 
 /// the inactive(blocked) tasks are removed when the PCB is deallocated.(called by exit_current_and_run_next)
 pub fn remove_inactive_task(task: Arc<TaskControlBlock>) {
-    /*
     remove_task(Arc::clone(&task));
     trace!("kernel: remove_inactive_task .. remove_timer");
     remove_timer(Arc::clone(&task));
-     */
 }
 
 
@@ -192,4 +169,3 @@ pub fn current_add_signal(signal: SignalFlags) {
     let mut proc_inner = proc.inner_exclusive_access();
     proc_inner.signals.insert(signal);
 }
-

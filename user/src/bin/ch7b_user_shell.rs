@@ -29,7 +29,7 @@ pub fn main(_argc: usize, _argv: &[&str]) -> i32 {
                 println!("");
                 if !line.is_empty() {
                     if line == "\\exit" || line == "\\quit" {
-                        exit(0);
+                        //exit(0);
                         shutdown();
                     }
                     let args: Vec<_> = line.as_str().split(' ').collect();

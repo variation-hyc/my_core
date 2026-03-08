@@ -7,6 +7,7 @@ use crate::task::signal::MAX_SIG;
 use crate::task::signal::SignalFlags;
 use crate::task::*;
 use crate::mm::*;
+use crate::timer::check_timer;
 use crate::timer::set_next_trigger;
 use crate::{println};
 use crate::syscall::syscall;
@@ -125,6 +126,7 @@ pub fn trap_handler(cx: &mut TrapContext) -> ! {
         }
         Trap::Interrupt(Interrupt::SupervisorTimer) => {
             set_next_trigger();
+            check_timer();
             suspend_current_and_run_next();
         }
         _ => {
